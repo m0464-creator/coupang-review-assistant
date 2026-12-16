@@ -5,7 +5,13 @@ from datetime import date, datetime, timedelta
 DB_PATH = os.environ.get("CRA_DB", os.path.join(os.path.dirname(__file__), "..", "data", "cra.sqlite"))
 TRIAL_NOTICE = "※ 쿠팡 체험단으로 제품을 제공받아 작성한 후기입니다."
 # Read-only check of the blog system's lock files; never writes or deletes them.
-BLOG_LOCKS = ["C:/AI_Assistant/taraelog-worker.lock", "C:/AI_Assistant/**/naver-worker.lock"]
+BLOG_LOCKS = ["C:/AI_Assistant/taraelog-worker.lock", "C:/AI_Assistant/naver-ledger/naver-worker.lock"]
+
+_LINK = re.compile(r"https?://|www\.|\.com\b|\.co\.kr\b", re.I)
+
+def check_text(draft):
+    """Coupang review policy: no links / purchase-inducing URLs in a review. Returns list of problems."""
+    return ["링크/URL 포함: 쿠팡 상품평 운영원칙상 구매 유도 링크 금지"] if _LINK.search(draft) else []
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS reviews(
@@ -95,6 +101,8 @@ def set_draft(conn, rid, draft):
     r = conn.execute("SELECT note FROM reviews WHERE id=?", (rid,)).fetchone()
     if not r or not r["note"].strip():
         raise ValueError("note is empty: refusing to draft without a recorded experience")
+    if check_text(draft):
+        raise ValueError("; ".join(check_text(draft)))
     conn.execute("UPDATE reviews SET draft=?, status='drafted' WHERE id=?", (draft.strip(), rid)); conn.commit()
 
 def approve(conn, rid):

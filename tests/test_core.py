@@ -34,6 +34,10 @@ class Core(unittest.TestCase):
         core.mark_done(self.c, 1, T)
         self.assertEqual(core.list_reviews(self.c, today=T), [])
 
+    def test_link_rejected(self):
+        core.import_list(self.c, "텀블러 12/20", today=T); core.set_note(self.c, 1, "써봄")
+        with self.assertRaises(ValueError): core.set_draft(self.c, 1, "여기서 사세요 https://link.coupang.com/x")
+
     def test_guard_reads_lock_only(self):
         d = tempfile.mkdtemp(); p = os.path.join(d, "taraelog-worker.lock")
         self.assertFalse(core.blog_busy([p])); open(p, "w").close()
