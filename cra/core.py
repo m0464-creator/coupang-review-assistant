@@ -97,12 +97,34 @@ def needs_draft(conn):
     return [dict(r) for r in conn.execute(
         "SELECT * FROM reviews WHERE status='todo' AND TRIM(note)!='' ORDER BY due IS NULL, due")]
 
+def _sentences(t):
+    return {s.strip() for s in re.split(r"[.!?\n]+", t) if len(s.strip()) >= 12}
+
+def repeated_sentence(conn, rid, draft):
+    """First sentence (>=12 chars) that already appears in another review's draft, else None."""
+    mine = _sentences(draft)
+    for r in conn.execute("SELECT draft FROM reviews WHERE id!=? AND draft!=''", (rid,)):
+        hit = mine & _sentences(r["draft"])
+        if hit:
+            return sorted(hit)[0]
+    return None
+
+def stats_trend(conn):
+    """Rows oldest->newest with change in score/helpful since the previous record."""
+    rows = [dict(r) for r in conn.execute("SELECT * FROM stats ORDER BY day")]
+    for prev, cur in zip(rows, rows[1:]):
+        cur["d_score"] = cur["score"] - prev["score"]; cur["d_helpful"] = cur["helpful"] - prev["helpful"]
+    return rows
+
 def set_draft(conn, rid, draft):
     r = conn.execute("SELECT note FROM reviews WHERE id=?", (rid,)).fetchone()
     if not r or not r["note"].strip():
         raise ValueError("note is empty: refusing to draft without a recorded experience")
     if check_text(draft):
         raise ValueError("; ".join(check_text(draft)))
+    dup = repeated_sentence(conn, rid, draft)
+    if dup:
+        raise ValueError(f"다른 후기와 같은 문장이 있어요(반복 게시물 방지): {dup}")
     conn.execute("UPDATE reviews SET draft=?, status='drafted' WHERE id=?", (draft.strip(), rid)); conn.commit()
 
 def approve(conn, rid):

@@ -38,6 +38,16 @@ class Core(unittest.TestCase):
         core.import_list(self.c, "텀블러 12/20", today=T); core.set_note(self.c, 1, "써봄")
         with self.assertRaises(ValueError): core.set_draft(self.c, 1, "여기서 사세요 https://link.coupang.com/x")
 
+    def test_repeated_sentence_rejected_and_stats_trend(self):
+        core.import_list(self.c, "텀블러 12/20\n청소기 12/21", today=T)
+        core.set_note(self.c, 1, "a"); core.set_note(self.c, 2, "b")
+        core.set_draft(self.c, 1, "한 달 동안 매일 들고 다녔어요. 뚜껑이 조금 뻑뻑해요")
+        with self.assertRaises(ValueError): core.set_draft(self.c, 2, "한 달 동안 매일 들고 다녔어요. 흡입력은 좋아요")
+        core.set_draft(self.c, 2, "흡입력은 좋은 편이에요")
+        core.record_stats(self.c, 102, 0, 7499608, 9, 63, date(2026, 12, 16))
+        core.record_stats(self.c, 130, 2, 7000000, 12, 60, date(2026, 12, 23))
+        t = core.stats_trend(self.c); self.assertEqual((t[1]["d_score"], t[1]["d_helpful"]), (28, 2))
+
     def test_guard_reads_lock_only(self):
         d = tempfile.mkdtemp(); p = os.path.join(d, "taraelog-worker.lock")
         self.assertFalse(core.blog_busy([p])); open(p, "w").close()
