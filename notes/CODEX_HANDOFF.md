@@ -41,3 +41,13 @@
 - 로컬 `wrangler dev`(workerd)는 이 Windows PC에서 access violation으로 재현 가능하게 종료 → 로컬 런타임 검증 불가.
 - 대신 `wrangler deploy --temporary`(로그인 없는 임시 미리보기, 비밀값 없음, 시험용 암호)로 실제 Cloudflare 런타임 검증: 출처 403, 잘못된/빈 암호 401, CORS 204, 20회 실패 후 잠금 429, AI 키 없을 때 502(내부 정보 미노출) + 병렬 30건 후 비용 $0(환불 정상). 임시 주소는 만료되며 운영용이 아님.
 - **아직 미검증**: 실제 Anthropic 호출(모델 ID·`output_config.effort`·가격), 캡처 인식 정확도, 후기 품질, 실제 한도 도달 시 동작, 아이폰 Safari. (소유자의 Anthropic 키가 필요)
+
+## 실서비스 검증 기록 (2026-12-16, 운영 Worker)
+- 배포: Cloudflare Workers 무료 플랜, Durable Object 동작 확인. Pages: main /docs.
+- 실제 Claude 호출: 일반/체험단 초안 생성 통과(200), `effort=low` 허용됨, 모델 ID(`claude-sonnet-5-5`, `claude-haiku-5-5`) 유효.
+- 캡처 인식(합성 이미지 3행): 상품명·마감일(D-n, YYYY.MM.DD) 정확. 실제 쿠팡 캡처 정확도는 미검증.
+- 비용(실측): 초안 1건 약 $0.005~0.007, 캡처 1건 약 $0.0002. Worker 월 누적 표시는 사용 후 $0.0165.
+- 한도: 월 한도 도달 시 429, 같은 requestId 재요청 409, 호출 실패 시 예약 환불(0원).
+- 교훈: 숨김 프롬프트에 Ctrl+V로 붙여넣으면 제어문자가 저장됨 → `(Get-Clipboard -Raw).Trim() | npx.cmd wrangler secret put ...`.
+- 알려진 한계: 초안이 입력보다 한 단계 풀어쓰는 경향(예: "가벼움"→"한 손으로"), 체험단 초안 끝에 "제공받아" 문구가 들어가 앱의 대가성 문구와 중복될 수 있음. 사용자가 복사 전 확인.
+- Python urllib 기본 User-Agent는 Cloudflare 1010으로 차단됨(브라우저는 영향 없음).
