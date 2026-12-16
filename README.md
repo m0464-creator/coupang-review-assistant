@@ -31,5 +31,5 @@ python -m unittest discover -s tests
 ## 미구현 (이유)
 - 쿠팡 목록 자동 수집·자동 입력·자동 제출: 이용약관이 사전 승인 없는 자동화 접근을 금지 → **하지 않음** (`docs/POLICY.md`)
 - 음성: 폰 키보드 받아쓰기로 메모 칸에 입력(별도 음성 인식 없음)
-- Telegram Mini App: 봇 토큰과 정적 호스팅이 필요. 화면(`web.py`)의 API를 그대로 재사용 예정
+- Telegram Mini App: 화면에 Telegram 연동·initData(HMAC) 검증 구현됨(테스트 통과). 봇 토큰, 외부 접속 경로(터널/호스팅)는 PC에서 연결 필요. `CRA_BOT_TOKEN`+`CRA_OWNER_ID` 설정 시에만 인증 모드
 - 사진: 경로 메모 칸만 있음. 사진을 외부로 보내지 않음

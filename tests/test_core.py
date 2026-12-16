@@ -29,6 +29,10 @@ class Core(unittest.TestCase):
     def test_approve_needs_draft_and_trial_notice(self):
         core.add_trial(self.c, "에어프라이어", "2026-12-01", "2026-12-05", "2026-12-20")
         core.set_note(self.c, 1, "3번 사용"); core.set_draft(self.c, 1, "잘 써요")
+        with self.assertRaises(ValueError): core.approve(self.c, 1)          # < 200 chars
+        core.set_draft(self.c, 1, "일주일 동안 세 번 사용했어요. " * 12)
+        with self.assertRaises(ValueError): core.approve(self.c, 1)          # no photo
+        core.set_note(self.c, 1, "3번 사용", "photo1.jpg")
         core.approve(self.c, 1)
         self.assertIn(core.TRIAL_NOTICE, core.final_text(self.c, 1))
         core.mark_done(self.c, 1, T)
@@ -47,6 +51,24 @@ class Core(unittest.TestCase):
         core.record_stats(self.c, 102, 0, 7499608, 9, 63, date(2026, 12, 16))
         core.record_stats(self.c, 130, 2, 7000000, 12, 60, date(2026, 12, 23))
         t = core.stats_trend(self.c); self.assertEqual((t[1]["d_score"], t[1]["d_helpful"]), (28, 2))
+
+    def test_trial_due_counts_invite_day(self):
+        self.assertEqual(core.trial_due("2026-12-01"), "2026-12-14")  # 14 days incl. invite day
+
+    def test_telegram_init_data(self):
+        import hashlib, hmac, json
+        from urllib.parse import urlencode
+        tok, uid = "123:ABC", 42
+        f = {"auth_date": "1000", "user": json.dumps({"id": uid})}
+        chk = "\n".join(f"{k}={f[k]}" for k in sorted(f))
+        sec = hmac.new(b"WebAppData", tok.encode(), hashlib.sha256).digest()
+        f["hash"] = hmac.new(sec, chk.encode(), hashlib.sha256).hexdigest()
+        s = urlencode(f)
+        self.assertTrue(core.verify_init_data(s, tok, uid, now=1500))
+        self.assertFalse(core.verify_init_data(s, tok, 43, now=1500))        # not the owner
+        self.assertFalse(core.verify_init_data(s, tok, uid, now=999999))     # stale
+        self.assertFalse(core.verify_init_data(s.replace("42", "43"), tok, uid, now=1500))  # tampered
+        self.assertFalse(core.verify_init_data("", tok, uid))
 
     def test_guard_reads_lock_only(self):
         d = tempfile.mkdtemp(); p = os.path.join(d, "taraelog-worker.lock")

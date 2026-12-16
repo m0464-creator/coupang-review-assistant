@@ -127,10 +127,22 @@ def set_draft(conn, rid, draft):
         raise ValueError(f"다른 후기와 같은 문장이 있어요(반복 게시물 방지): {dup}")
     conn.execute("UPDATE reviews SET draft=?, status='drafted' WHERE id=?", (draft.strip(), rid)); conn.commit()
 
+TRIAL_MIN, TRIAL_MAX = 200, 700   # Coupang trial FAQ: min 200 chars, 700 recommended max, photo required
+
+def trial_due(invited_on):
+    """Review deadline: within 14 days counting the invite day (FAQ), i.e. invite date + 13 days."""
+    return (date.fromisoformat(invited_on) + timedelta(days=13)).isoformat()
+
 def approve(conn, rid):
-    r = conn.execute("SELECT draft FROM reviews WHERE id=?", (rid,)).fetchone()
+    r = conn.execute("SELECT draft,kind,photos FROM reviews WHERE id=?", (rid,)).fetchone()
     if not r or not r["draft"].strip():
         raise ValueError("no draft to approve")
+    if r["kind"] == "trial":
+        n = len(final_text(conn, rid))
+        if n < TRIAL_MIN:
+            raise ValueError(f"체험단 후기는 {TRIAL_MIN}자 이상이어야 해요(현재 {n}자)")
+        if not r["photos"].strip():
+            raise ValueError("체험단 후기는 상품 사진이 필수예요(사진 칸에 파일명을 적어 주세요)")
     conn.execute("UPDATE reviews SET status='approved' WHERE id=?", (rid,)); conn.commit()
 
 def final_text(conn, rid):
@@ -145,7 +157,8 @@ def mark_done(conn, rid, today=None):
     conn.execute("UPDATE reviews SET status='done', done_on=? WHERE id=?",
                  ((today or date.today()).isoformat(), rid)); conn.commit()
 
-def add_trial(conn, product, selected_on, received_on, write_due):
+def add_trial(conn, product, selected_on, received_on, write_due=None):
+    write_due = write_due or trial_due(selected_on)
     key = norm_key(product)
     row = conn.execute("SELECT id FROM reviews WHERE key=?", (key,)).fetchone()
     if row:
@@ -159,6 +172,21 @@ def add_trial(conn, product, selected_on, received_on, write_due):
 def record_stats(conn, score, helpful, rank, written, writable, day=None):
     conn.execute("INSERT OR REPLACE INTO stats VALUES(?,?,?,?,?,?)",
                  ((day or date.today()).isoformat(), score, helpful, rank, written, writable)); conn.commit()
+
+def verify_init_data(init_data, bot_token, allowed_user_id, max_age=3600, now=None):
+    """Validate Telegram Mini App initData (HMAC per Telegram docs) and that it is the owner. Returns True/False."""
+    import hashlib, hmac, json, time
+    from urllib.parse import parse_qsl
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        got = pairs.pop("hash")
+        check = "\n".join(f"{k}={pairs[k]}" for k in sorted(pairs))
+        secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+        ok = hmac.compare_digest(hmac.new(secret, check.encode(), hashlib.sha256).hexdigest(), got)
+        fresh = (now or time.time()) - int(pairs["auth_date"]) <= max_age
+        return ok and fresh and json.loads(pairs["user"])["id"] == int(allowed_user_id)
+    except (KeyError, ValueError):
+        return False
 
 def blog_busy(patterns=None):
     """True if a blog worker lock exists. Read-only."""
