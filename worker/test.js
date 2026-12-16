@@ -41,7 +41,7 @@ j = await (await run(req("draft", { item }, { id: "unv2" }), env, ai([GOOD + " �
 
 // --- no experience => 400, no AI call, no charge; missing requestId => 400
 a = ai(["x"]); b = mkBudget();
-assert.strictEqual((await run(req("draft", { item: { ...item, use: "", good: "", memo: "" } }), env, a, b)).status, 400); assert.strictEqual(a.calls.length, 0);
+assert.strictEqual((await run(req("draft", { item: { ...item, use: "", good: "", bad: "", memo: "" } }), env, a, b)).status, 400); assert.strictEqual(a.calls.length, 0);
 assert.strictEqual((await run(new Request("https://api.example/draft", { method: "POST", headers: { authorization: "Bearer " + TOKEN, origin: ORIGIN }, body: JSON.stringify({ item }) }), env, a, b)).status, 400);
 assert.strictEqual((await b.usage()).spent, 0);
 
@@ -80,4 +80,36 @@ j = await (await run(req("extract", { mediaType: "image/jpeg", data: "AAAA" }), 
 assert.deepStrictEqual(j.items, [{ product: "무선 청소기 (화이트)", due: "2026-12-20" }, { product: "양말", due: null }]); assert.strictEqual(a.calls[0].model, "claude-haiku-5-5");
 assert.strictEqual((await run(req("extract", { mediaType: "image/gif", data: "AAAA" }), env, a, b)).status, 400);
 assert.ok((await (await run(req("usage", null, { method: "GET" }), env, a, b)).json()).monthUSD > 0);
+
+// --- batch rating flow: picks/rating reach the prompt; no real experience => 400 and no model call (hold); bad values are sanitized
+const pitem = { id: 9, product: "휴대용 선풍기", kind: "normal", picks: [{ label: "바람 세기", v: "+" }, { label: "소음", v: "-" }, { label: "x", v: "?" }], rating: 4, period: "일주일쯤" };
+a = ai([GOOD]); j = await (await run(req("draft", { item: pitem }, { id: "pk1" }), env, a, mkBudget())).json();
+const sent = a.calls[0].messages[0].content;
+assert.ok(sent.includes("좋았던 항목(사용자가 직접 선택): 바람 세기") && sent.includes("아쉬웠던 항목(사용자가 직접 선택): 소음") && sent.includes("4/5") && sent.includes("일주일쯤") && !sent.includes("?"), "picks, rating and period are passed");
+a = ai([GOOD]); r = await run(req("draft", { item: { id: 10, product: "텀블러", kind: "normal", rating: 5 } }, { id: "pk2" }), env, a, mkBudget());
+assert.strictEqual(r.status, 400); assert.strictEqual(a.calls.length, 0, "rating alone is not experience: nothing is sent to the model");
+a = ai([GOOD]); await run(req("draft", { item: { ...pitem, rating: 9, period: "임의" } }, { id: "pk3" }), env, a, mkBudget());
+assert.ok(/별점\(사용자 입력\): \n/.test(a.calls[0].messages[0].content) && !a.calls[0].messages[0].content.includes("임의") && !a.calls[0].messages[0].content.includes("9/5"), "out-of-range rating / unknown period dropped");
+// trial minimum is 200 chars of BODY (notice excluded); a 180-char body is no longer enough
+const tr = { ...pitem, kind: "trial", photos: "ready" };
+j = await (await run(req("draft", { item: tr }, { id: "t180" }), env, ai(["가".repeat(185)]), mkBudget())).json(); assert.ok(j.errors.some((e) => e.includes("200자")), "185 chars rejected");
+j = await (await run(req("draft", { item: tr }, { id: "t205" }), env, ai(["가".repeat(205)]), mkBudget())).json(); assert.deepStrictEqual(j.errors, []);
+
+// --- /options: ids filtered, labels cleaned/deduped/capped, too-few dropped
+a = ai(['[{"id":"1","options":["바람 세기","소음","소음","배터리 지속","휴대성","아주아주아주아주아주 긴 항목입니다","무게?"]},{"id":"2","options":["a","b"]},{"id":"zzz","options":["q","w","e"]}]']);
+j = await (await run(req("options", { products: [{ id: 1, product: "선풍기" }, { id: 2, product: "물티슈" }] }), env, a, mkBudget())).json();
+assert.deepStrictEqual(j.options, { "1": ["바람 세기", "소음", "배터리 지속", "휴대성", "무게"] }); assert.strictEqual(a.calls[0].model, "claude-haiku-5-5");
+assert.strictEqual((await run(req("options", { products: [] }), env, ai(["[]"]), mkBudget())).status, 400);
+
+// --- /voice: only mentioned products, labels must come from the offered options, rating validated
+a = ai(['[{"id":"1","rating":4,"good":["바람 세기","없는항목"],"bad":["소음","바람 세기"],"note":"밤에 쓰기엔 좀"},{"id":"2","rating":7,"good":[],"bad":[],"note":null},{"id":"9","rating":5,"good":[],"bad":[],"note":"x"}]']);
+j = await (await run(req("voice", { transcript: "선풍기 별 네 개 바람 좋고 소음 아쉬워", items: [{ id: 1, product: "선풍기", options: ["바람 세기", "소음"] }, { id: 2, product: "물티슈", options: ["두께"] }] }), env, a, mkBudget())).json();
+assert.deepStrictEqual(j.results, [{ id: "1", rating: 4, good: ["바람 세기"], bad: ["소음"], note: "밤에 쓰기엔 좀" }], "unknown labels/ids dropped, empty entries omitted, duplicate good/bad resolved to good");
+assert.strictEqual((await run(req("voice", { transcript: "", items: [{ id: 1, product: "a", options: [] }] }), env, ai(["[]"]), mkBudget())).status, 400);
+a = ai([GOOD + " 다시 구매하기엔 아쉬워요.", GOOD]);
+j = await (await run(req("draft", { item }, { id: "rep" }), env, a, mkBudget())).json(); assert.strictEqual(a.calls.length, 2, "invented repurchase intent triggers a rewrite"); assert.strictEqual(j.text, GOOD);
+a = ai(["가".repeat(150)]); j = await (await run(req("draft", { item: tr }, { id: "short" }), env, a, mkBudget())).json();
+assert.strictEqual(a.calls.length, 1, "too-short is not padded by a retry"); assert.ok(j.errors.some((e) => e.includes("200자")));
+for (const [i, bad] of ["이 구성이라 구매했는데 좋아요.", "경험이 없어서 말씀드리지 않을게요."].entries()) { a = ai([GOOD + " " + bad, GOOD]); await run(req("draft", { item }, { id: "u" + i }), env, a, mkBudget()); assert.strictEqual(a.calls.length, 2, bad); }
+assert.ok(!/(이라|라서|해서)\s?(구매|구입)/.test("뚜껑이 잘 닫혀서 가방에 넣기 편했어요") && !/(경험이\s?없|말씀\s?드리지)/.test(GOOD), "good text is not flagged");
 console.log("worker tests OK");

@@ -33,4 +33,20 @@ assert.ok(d.includes("- 뚜껑이 잘 닫혀요") && d.includes("아쉬운 점")
 // stats trend
 const t = L.trend([{ day: "2026-12-23", score: 130, helpful: 2 }, { day: "2026-12-16", score: 102, helpful: 0 }]);
 assert.strictEqual(t[1].dScore, 28);
+
+// stage machine: no real experience => hold (never generated); rating alone is not experience
+const mk = (o) => ({ id: 1, product: "선풍기", kind: "normal", status: "todo", memo: "", good: "", bad: "", use: "", picks: [], draft: "", ...o });
+assert.strictEqual(L.stage(mk({ rating: 5 })), "hold");
+assert.strictEqual(L.stage(mk({ picks: [{ label: "소음", v: "-" }] })), "rate");
+assert.strictEqual(L.stage(mk({ picks: [{ label: "소음", v: "-" }], rating: 4 })), "ready");
+assert.strictEqual(L.stage(mk({ memo: "기존 메모", rating: 4 })), "ready", "existing memo counts: no question repeated");
+const rd = mk({ picks: [{ label: "소음", v: "-" }], rating: 4, draft: "잘 쓰고 있어요. 소음이 조금 아쉬웠어요." });
+rd.sig = L.sig(rd); assert.strictEqual(L.stage(rd), "drafted");
+rd.status = "copied"; assert.strictEqual(L.stage(rd), "copied");
+rd.picks = [...rd.picks, { label: "배터리", v: "+" }]; assert.strictEqual(L.stage(rd), "ready", "changed inputs make the draft stale");
+assert.strictEqual(L.stage(mk({ memo: "a", draft: "손으로 쓴 글입니다" })), "drafted", "legacy hand-written drafts keep working");
+// trial: 200 chars of body (notice excluded)
+const trl = mk({ kind: "trial", picks: [{ label: "소음", v: "-" }], photos: "ready" });
+assert.ok(L.check(trl, "가".repeat(199), []).errors.some((e) => e.includes("200자")));
+assert.deepStrictEqual(L.check(trl, "가".repeat(200), []).errors, []);
 console.log("logic tests OK");

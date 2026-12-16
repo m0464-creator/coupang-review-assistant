@@ -5,6 +5,8 @@
   const AD_WORDS = ["최고","무조건","강추","인생","완벽","1등","대박","역대급"];
   const HEALTH_WORDS = ["치료","완치","효능","효과가 입증","질병"];
   const DAY = 86400000;
+  const PERIODS = ["하루~이틀", "일주일쯤", "2~3주", "한 달 이상"];
+  const DEFAULT_OPTS = ["품질", "디자인", "사용 편의", "크기·무게", "가격 대비", "포장·배송"];   // fallback when the AI option list is unavailable
 
   const normKey = (s) => s.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();   // \W would strip Hangul in JS
   const ymd = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -58,8 +60,10 @@
     const L = (s) => (s || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
     const out = [];
     out.push(f.use ? f.use.trim().replace(/[.。]$/, "") + " 써 봤어요." : "직접 써 본 후기예요.");
-    if (f.good && L(f.good).length) out.push("좋았던 점\n" + L(f.good).map((x) => "- " + x).join("\n"));
-    if (f.bad && L(f.bad).length) out.push("아쉬운 점\n" + L(f.bad).map((x) => "- " + x).join("\n"));
+    const pk = (v) => (f.picks || []).filter((p) => p.v === v).map((p) => p.label + (v === "+" ? "이(가) 좋았어요" : "이(가) 아쉬웠어요"));
+    const good = L(f.good).concat(pk("+")), bad = L(f.bad).concat(pk("-"));
+    if (good.length) out.push("좋았던 점\n" + good.map((x) => "- " + x).join("\n"));
+    if (bad.length) out.push("아쉬운 점\n" + bad.map((x) => "- " + x).join("\n"));
     if (f.who && f.who.trim()) out.push("이런 분께 맞아요: " + f.who.trim());
     return out.join("\n\n");
   }
@@ -72,12 +76,24 @@
       "\n아쉬운 점: " + (f.bad || "").replace(/\n/g, ", ") + "\n추천 대상: " + (f.who || "") + "\n메모: " + (item.memo || "");
   }
 
+  // Real experience = typed/dictated text or at least one tapped 👍/👎. Without it an item is on hold and never sent to the AI.
+  const hasText = (it) => !!((it.memo || "") + (it.use || "") + (it.good || "") + (it.bad || "")).trim();
+  const hasExperience = (it) => hasText(it) || (it.picks || []).length > 0;
+  const sig = (it) => JSON.stringify([it.rating || 0, it.picks || [], it.period || "", it.use || "", it.good || "", it.bad || "", it.who || "", it.memo || "", it.kind]);
+  // hold -> rate -> ready -> (review | drafted | copied) -> done. A draft goes stale (back to ready) when the inputs change.
+  function stage(it) {
+    if (it.status === "done") return "done";
+    if (!hasExperience(it)) return "hold";
+    if (it.draft && it.draft.trim() && (!it.sig || it.sig === sig(it))) return check(it, it.draft, []).errors.length ? "review" : it.status === "copied" ? "copied" : "drafted";
+    return it.rating ? "ready" : "rate";
+  }
+
   const sentences = (t) => t.split(/[.!?\n]+/).map((s) => s.trim()).filter((s) => s.length >= 12);
 
   // Returns {errors, warnings}. Errors block 'copy'.
   function check(item, text, history) {
     const errors = [], warnings = [], t = (text || "").trim();
-    if (!(item.memo || "").trim() && !(item.good || "").trim()) errors.push("실제 사용 경험 메모가 없어요. 경험이 없으면 후기를 쓰지 않아요.");
+    if (!hasExperience(item)) errors.push("실제 사용 경험이 없어요. 경험이 없으면 후기를 쓰지 않아요.");
     if (!t) { errors.push("후기 내용이 비어 있어요."); return { errors, warnings }; }
     if (/https?:\/\/|www\.|\.com\b|\.co\.kr\b/i.test(t)) errors.push("링크/URL이 있어요(쿠팡 운영원칙상 금지).");
     const mine = new Set(sentences(t));
@@ -88,13 +104,13 @@
     }
     const full = item.kind === "trial" ? t + "\n\n" + TRIAL_NOTICE : t;
     if (item.kind === "trial") {
-      if (full.length < TRIAL_MIN) errors.push("체험단 후기는 " + TRIAL_MIN + "자 이상이어야 해요(현재 " + full.length + "자).");
+      if (t.length < TRIAL_MIN) errors.push("체험단 후기 본문은 " + TRIAL_MIN + "자 이상이어야 해요(대가성 문구 제외, 현재 " + t.length + "자). 항목을 더 선택하거나 메모를 추가하세요.");
       if (full.length > TRIAL_MAX) warnings.push("체험단 후기는 " + TRIAL_MAX + "자 이내를 권장해요(현재 " + full.length + "자).");
       if (!(item.photos || "").trim()) errors.push("체험단 후기는 실제 상품 사진이 필수예요. 사진을 찍어 쿠팡에 올릴 준비가 되면 '사진 준비됨'을 체크하세요.");
     }
     const ad = AD_WORDS.filter((w) => t.includes(w)); if (ad.length) warnings.push("과장 표현: " + ad.join(", "));
     const hl = HEALTH_WORDS.filter((w) => t.includes(w)); if (hl.length) warnings.push("건강/의료 효능 표현은 피하세요: " + hl.join(", "));
-    const src = (item.memo || "") + (item.use || "") + (item.good || "") + (item.bad || "") + (item.who || "") + item.product;
+    const src = (item.memo || "") + (item.use || "") + (item.good || "") + (item.bad || "") + (item.who || "") + item.product + (item.picks || []).map((p) => p.label).join(" ") + (item.period || "") + (item.rating || "");
     const extra = (t.match(/\d+[\d.,]*/g) || []).filter((n) => !src.includes(n));
     if (extra.length) warnings.push("메모에 없는 숫자예요. 경험한 게 맞는지 확인하세요: " + [...new Set(extra)].join(", "));
     return { errors, warnings };
@@ -106,6 +122,6 @@
     return stats.slice().sort((a, b) => a.day.localeCompare(b.day)).map((s, i, a) => Object.assign({}, s, i ? { dScore: s.score - a[i - 1].score, dHelpful: s.helpful - a[i - 1].helpful } : {}));
   }
 
-  const api = { parseList, importItems, sorted, trialDue, generateDraft, claudePrompt, check, finalText, trend, normKey, ymd, TRIAL_NOTICE };
+  const api = { parseList, importItems, sorted, trialDue, generateDraft, claudePrompt, check, finalText, trend, hasText, hasExperience, sig, stage, PERIODS, DEFAULT_OPTS, normKey, ymd, TRIAL_NOTICE };
   if (typeof module !== "undefined") module.exports = api; else root.CRA = api;
 })(typeof self !== "undefined" ? self : this);

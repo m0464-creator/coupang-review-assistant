@@ -11,9 +11,11 @@ main{padding:10px;max-width:640px;margin:auto}.card{background:#fff;border-radiu
 .urgent{border-left:5px solid #e5484d}.tag{font-size:12px;border-radius:6px;padding:1px 6px;background:#e8eefc;margin-right:4px}.trial{background:#ffe8c7}
 textarea,input{width:100%;font:16px/1.4 inherit;padding:9px;border:1px solid #ccc;border-radius:8px;margin:4px 0}
 button.b{width:100%;padding:13px;border:0;border-radius:10px;font-size:16px;margin:4px 0;background:#346aff;color:#fff}button.g{background:#e6e8ee;color:#111}button.ok{background:#1f9d55}
+.opt{display:flex;align-items:center;gap:6px;margin:3px 0}.opt span{flex:1}.o{border:1px solid #ccc;background:#fff;border-radius:8px;font-size:18px;padding:6px 14px}.o.on{background:#346aff22;border-color:#346aff}.o.neg.on{background:#e5484d22;border-color:#e5484d}
+.st{font-size:22px;border:0;background:none;padding:2px 3px;color:#ccc}.st.on{color:#f5a623}.chip{border:1px solid #ccc;background:#fff;border-radius:14px;padding:4px 10px;margin:2px;font-size:13px}.chip.on{background:#346aff;color:#fff;border-color:#346aff}
 button:disabled{opacity:.4}.err{color:#c62828}.warn{color:#b26a00}.muted{color:#666;font-size:13px}label{font-size:13px;color:#555}
 </style></head><body>
-<header><button id=t0>목록</button><button id=t1>가져오기</button><button id=t2>성과</button><button id=t3>백업</button></header>
+<header><button id=t0>목록</button><button id=t1>평가</button><button id=t2>가져오기</button><button id=t3>성과</button><button id=t4>백업</button></header>
 <main id=m></main>
 <script src="logic.js"></script>
 <script>
@@ -41,25 +43,78 @@ async function aiDraft(){const b=$("#ab");b.disabled=true;b.textContent="후기 
   const p=call("/draft",{item:cur,history:S.items.filter(i=>i.id!==cur.id&&i.draft).map(i=>i.draft)});
   // Start the clipboard write inside the tap (iOS only allows it there); it resolves when the draft arrives.
   let copied=null;try{if(window.ClipboardItem&&navigator.clipboard?.write)copied=navigator.clipboard.write([new ClipboardItem({"text/plain":p.then(j=>{if(j.errors.some(e=>!e.includes("사진")))throw 0;return new Blob([CRA.finalText(cur,j.text)],{type:"text/plain"})})})]).then(()=>true,()=>false)}catch(e){}
-  try{const j=await p;cur.draft=j.text;const ok=copied?await copied:false;if(ok)cur.status="copied";save();render();
+  try{const j=await p;cur.draft=j.text;cur.sig=CRA.sig(cur);const ok=copied?await copied:false;if(ok)cur.status="copied";save();render();
     $("#ai").textContent=(ok?"✔ 후기를 만들어 복사했어요. 쿠팡에 붙여넣고 직접 등록하세요."+(cur.kind=="trial"?" (사진도 올려 주세요)":""):"AI 생성 완료. 아래 [문구 복사]를 눌러 주세요.")+` · 이번 달 $${j.monthUSD} / 한도 $${j.capUSD}`+((j.questions||[]).length?"\n💬 더 알려주시면 더 좋아져요(선택): "+j.questions.join(" / "):"")}
   catch(e){b.disabled=false;b.textContent="AI로 후기 만들고 복사";alert(e.message)}}
 function render(){
-  [0,1,2,3].forEach(i=>$("#t"+i).className=i===tab?"on":"");
+  [0,1,2,3,4].forEach(i=>$("#t"+i).className=i===tab?"on":"");
   const m=$("#m"); if(tab===0&&cur) return detail(m); if(tab===0) return list(m);
-  if(tab===1) return imp(m); if(tab===2) return stats(m); return backup(m);
+  if(tab===1) return rate(m); if(tab===2) return imp(m); if(tab===3) return stats(m); return backup(m);
 }
+const STG={hold:"보류(경험 없음)",rate:"별점 필요",ready:"생성 대기",review:"보강 필요",drafted:"후기 준비됨 ✔",copied:"복사함",done:"완료"};
 function list(m){
-  const rows=CRA.sorted(S.items), done=S.items.length-rows.length;
-  m.innerHTML=`<div class=muted>남은 후기 ${rows.length}건 · 완료 ${done}건</div>`+(rows.length?`<button class=b onclick="open_(${rows[0].id})">▶ 다음 후기 쓰기: ${esc(rows[0].product)}</button>`:'<div class=card>미작성 후기가 없어요. [가져오기]에서 추가하세요.</div>')+
-  rows.map(r=>`<div class="card ${r.dday!==null&&r.dday<=3?"urgent":""}" onclick="open_(${r.id})"><span class="tag ${r.kind=="trial"?"trial":""}">${r.kind=="trial"?"체험단":"일반"}</span><b>${esc(r.product)}</b><div class=muted>${ddl(r.dday)} · ${r.memo||r.good?"메모 있음":"메모 없음"}${r.draft?" · 초안 있음":""}</div></div>`).join("");
+  const rows=CRA.sorted(S.items), c=(k)=>rows.filter(r=>CRA.stage(r)===k).length, done=S.items.length-rows.length, nq=c("drafted");
+  m.innerHTML=`<div class=muted>작성 대기 ${nq}건 · 평가 필요 ${c("hold")+c("rate")}건 · 생성 대기 ${c("ready")}건 · 보강 ${c("review")}건 · 완료 ${done}건</div>`+
+  (nq?`<button class=b onclick="copyNext()">📋 다음 후기 복사 (${nq}건 대기)</button>`:"")+
+  (c("hold")+c("rate")+c("ready")?`<button class="b ${nq?"g":""}" onclick="tab=1;render()">⭐ 평가하러 가기</button>`:"")+
+  (rows.length?"":'<div class=card>미작성 후기가 없어요. [가져오기]에서 추가하세요.</div>')+
+  rows.map(r=>`<div class="card ${r.dday!==null&&r.dday<=3?"urgent":""}" onclick="open_(${r.id})"><span class="tag ${r.kind=="trial"?"trial":""}">${r.kind=="trial"?"체험단":"일반"}</span><b>${esc(r.product)}</b><div class=muted>${ddl(r.dday)} · ${STG[CRA.stage(r)]}${r.err?" · 생성 실패: "+esc(r.err):""}</div></div>`).join("");
 }
+async function copyNext(){const rows=CRA.sorted(S.items),n=rows.find(r=>CRA.stage(r)==="drafted")||rows.find(r=>CRA.stage(r)==="copied");if(!n)return;
+  cur=S.items.find(i=>i.id===n.id);const ok=await copy(CRA.finalText(cur,cur.draft));if(ok){cur.status="copied";save()}tab=0;render();
+  alert(ok?"복사했어요. 쿠팡 리뷰 화면에 붙여넣고 직접 등록하세요."+(cur.kind=="trial"?"\n(사진도 꼭 올려 주세요)":"")+"\n등록 후 이 앱에서 [쿠팡에 등록했어요]를 누르면 다음 후기로 넘어가요.":"복사가 안 됐어요. 아래 [문구 복사]를 눌러 주세요.")}
 function open_(id){cur=S.items.find(i=>i.id===id);tab=0;render();scrollTo(0,0)}
 function field(k,label,rows,ph){return `<label>${label}</label><textarea rows=${rows} placeholder="${ph||""}" oninput="cur.${k}=this.value;save();recheck()">${esc(cur[k])}</textarea>`}
+
+// ---- 평가 탭: 항목 몇 번 터치 + 별점, 여러 상품 한꺼번에, 음성, 일괄 생성 ----
+let running=false;const optLoading=new Set(), item_=(id)=>S.items.find(i=>i.id===id);
+const optsOf=(i)=>{const b=i.opts||(optLoading.has(i.id)?null:CRA.DEFAULT_OPTS);return b&&[...b,...(i.picks||[]).map(p=>p.label).filter(l=>!b.includes(l))]};
+const pending=()=>S.items.filter(i=>i.status!=="done"&&!(i.draft&&i.sig===CRA.sig(i)&&CRA.stage(i)!=="review"));
+function rate(m){const todo=pending(),n=S.items.filter(i=>CRA.stage(i)==="ready").length;
+  m.innerHTML=`<div class=card><b>🎤 말로 평가하기 (선택)</b><div class=muted>여러 상품을 한 번에 말해도 돼요. 예: "선풍기는 별 네 개, 바람 좋은데 소음이 아쉬워요"</div><textarea id=vt rows=3 placeholder="키보드의 🎤로 말하거나 마이크 버튼을 누르세요"></textarea>
+  ${(window.SpeechRecognition||window.webkitSpeechRecognition)?'<button class="b g" id=vm onclick="startVoice()">🎤 말하기</button>':""}<button class=b onclick="applyVoice()" id=va>말한 내용 반영</button><div class=muted id=vs></div></div>
+  <div id=rc></div><div class=card><button class="b ok" id=bg onclick="batchDraft()" ${n&&aiOn()?"":"disabled"}>평가 끝난 ${n}건 후기 만들기</button><div class=muted id=bs>${aiOn()?"별점과 경험 항목을 고른 상품만 만들어요. 경험이 없는 상품은 보류돼요.":"AI 연결(백업 탭)이 필요해요."}</div></div>`;
+  rcards();loadOpts().then(rcards)}
+function rcards(){const el=$("#rc");if(!el)return;const todo=pending(),n=S.items.filter(i=>CRA.stage(i)==="ready").length,bg=$("#bg");if(bg&&!running){bg.textContent=`평가 끝난 ${n}건 후기 만들기`;bg.disabled=!(n&&aiOn())}
+  el.innerHTML=todo.length?CRA.sorted(todo).map(r=>{const i=item_(r.id),st=CRA.stage(i),o=optsOf(i),pk=(l)=>(i.picks||[]).find(p=>p.label===l)?.v,text=CRA.hasText(i)&&!i.more;
+    return `<div class=card><span class="tag ${i.kind=="trial"?"trial":""}">${i.kind=="trial"?"체험단":"일반"}</span><b>${esc(i.product)}</b> <span class=muted>${ddl(r.dday)} · ${STG[st]}</span>
+    <div>${[1,2,3,4,5].map(n=>`<button class="st ${i.rating>=n?"on":""}" onclick="setRate(${i.id},${n})">★</button>`).join("")}</div>
+    ${text?`<div class=muted>✔ 기존 메모를 그대로 써요: ${esc(((i.memo||"")+" "+(i.use||"")+" "+(i.good||"")+" "+(i.bad||"")).trim().slice(0,60))} <a href="#" onclick="item_(${i.id}).more=1;rcards();return false">항목 더 고르기</a></div>`:
+    o?o.map((l,k)=>`<div class=opt><span>${esc(l)}</span><button class="o ${pk(l)==="+"?"on":""}" onclick="pick(${i.id},${k},'+')">👍</button><button class="o neg ${pk(l)==="-"?"on":""}" onclick="pick(${i.id},${k},'-')">👎</button></div>`).join("")+
+      `<div>${CRA.PERIODS.map((p,k)=>`<button class="chip ${i.period===p?"on":""}" onclick="setPeriod(${i.id},${k})">${p}</button>`).join("")}</div>`:'<div class=muted>항목 준비 중…</div>'}
+    ${i.kind=="trial"?`<label><input type=checkbox style="width:auto" ${i.photos?"checked":""} onchange="item_(${i.id}).photos=this.checked?'ready':'';save()"> 실제 상품 사진을 올릴 준비가 됐어요</label>`:""}
+    ${i.err?`<div class=err>생성 실패: ${esc(i.err)}</div>`:""}</div>`}).join(""):'<div class=card>평가할 상품이 없어요. [가져오기]에서 추가하세요.</div>'}
+function setRate(id,n){const i=item_(id);i.rating=i.rating===n?0:n;save();rcards()}
+function pick(id,k,v){const i=item_(id),l=optsOf(i)[k];i.picks=i.picks||[];const e=i.picks.find(p=>p.label===l);
+  if(e&&e.v===v)i.picks=i.picks.filter(p=>p!==e);else if(e)e.v=v;else i.picks.push({label:l,v});save();rcards()}
+function setPeriod(id,k){const i=item_(id),p=CRA.PERIODS[k];i.period=i.period===p?"":p;save();rcards()}
+async function loadOpts(){if(!aiOn())return;const need=pending().filter(i=>!i.opts&&!CRA.hasText(i)&&!(i.picks||[]).length&&!optLoading.has(i.id)&&!i.optsTried).slice(0,12);if(!need.length)return;
+  need.forEach(i=>{optLoading.add(i.id);i.optsTried=1});rcards();
+  try{const j=await call("/options",{products:need.map(i=>({id:i.id,product:i.product}))});need.forEach(i=>{const l=j.options[String(i.id)];if(l&&!(i.picks||[]).length)i.opts=l})}catch(e){}
+  need.forEach(i=>optLoading.delete(i.id));save()}
+function startVoice(){const R=window.SpeechRecognition||window.webkitSpeechRecognition,r=new R(),b=$("#vm");r.lang="ko-KR";r.interimResults=false;
+  r.onresult=(e)=>{$("#vt").value=($("#vt").value+" "+[...e.results].map(x=>x[0].transcript).join(" ")).trim()};r.onend=()=>{b.textContent="🎤 말하기";b.disabled=false};
+  r.onerror=()=>{$("#vs").textContent="음성 인식이 안 됐어요. 키보드의 🎤(받아쓰기)를 써 보세요."};b.textContent="듣는 중…";b.disabled=true;try{r.start()}catch(e){r.onend()}}
+async function applyVoice(){const t=$("#vt").value.trim();if(!t)return;const b=$("#va");b.disabled=true;$("#vs").textContent="정리하는 중…";
+  try{await loadOpts();const todo=pending().slice(0,15),j=await call("/voice",{transcript:t,items:todo.map(i=>({id:i.id,product:i.product,options:optsOf(i)||CRA.DEFAULT_OPTS}))});
+    const sum=j.results.map(e=>{const i=item_(Number(e.id));if(!i)return"";i.picks=i.picks||[];
+      if(e.rating)i.rating=e.rating;for(const [l,v] of [...e.good.map(l=>[l,"+"]),...e.bad.map(l=>[l,"-"])]){const x=i.picks.find(p=>p.label===l);if(x)x.v=v;else i.picks.push({label:l,v})}
+      if(e.note&&!(i.memo||"").includes(e.note))i.memo=((i.memo||"")+"\n"+e.note).trim();return i.product.slice(0,14)+(e.rating?" ★"+e.rating:"")}).filter(Boolean);
+    save();$("#vs").textContent=sum.length?"반영했어요: "+sum.join(", ")+" — 아래 카드에서 확인하세요.":"말한 상품을 찾지 못했어요. 상품 이름을 함께 말해 주세요.";$("#vt").value=""}
+  catch(e){$("#vs").textContent="실패: "+e.message}
+  b.disabled=false;rcards()}
+async function batchDraft(){if(running)return;const todo=S.items.filter(i=>CRA.stage(i)==="ready").slice(0,10);if(!todo.length)return;running=true;const b=$("#bg"),st=$("#bs");b.disabled=true;let cost=0,ok=0,fail=0;
+  for(let k=0;k<todo.length;k++){const i=todo[k];b.textContent=`만드는 중 ${k+1}/${todo.length}…`;
+    try{const j=await call("/draft",{item:i,history:S.items.filter(x=>x.id!==i.id&&x.draft).map(x=>x.draft)});i.draft=j.text;i.sig=CRA.sig(i);i.status="todo";i.err="";cost+=j.costUSD||0;ok++}
+    catch(e){i.err=e.message;fail++;save();if(/한도/.test(e.message))break}save()}
+  running=false;const q=S.items.filter(i=>CRA.stage(i)==="drafted").length,rv=S.items.filter(i=>CRA.stage(i)==="review").length;tab=0;render();
+  alert(`${ok}건 생성${fail?`, ${fail}건 실패`:""} (비용 약 $${cost.toFixed(3)})\n작성 대기 ${q}건${rv?`, 보강 필요 ${rv}건(항목을 더 고르거나 메모를 추가하세요)`:""}`)}
+function evalLine(i){const g=(i.picks||[]).filter(p=>p.v==="+").map(p=>p.label),b=(i.picks||[]).filter(p=>p.v==="-").map(p=>p.label);
+  return (i.rating||g.length||b.length||i.period)?`<div class=muted>평가: ${i.rating?"★"+i.rating+" ":""}${g.length?"👍 "+esc(g.join(", "))+" ":""}${b.length?"👎 "+esc(b.join(", "))+" ":""}${esc(i.period||"")} <a href="#" onclick="tab=1;render();return false">수정</a></div>`:`<div class=muted>직접 쓰지 않아도 [평가] 탭에서 항목만 눌러 만들 수 있어요.</div>`}
 function detail(m){
   m.innerHTML=`<button class="b g" onclick="cur=null;render()">← 목록</button><div class=card><span class="tag ${cur.kind=="trial"?"trial":""}">${cur.kind=="trial"?"체험단":"일반"}</span><b>${esc(cur.product)}</b>
   <div class=muted>${cur.due?cur.due+" · "+ddl(CRA.sorted([cur])[0]?.dday??null):"마감 미정"}</div></div>
-  <div class=card>${field("use","언제·어떻게 써 봤나요",1,"예: 출퇴근 때 한 달")}${field("good","좋았던 점 (한 줄에 하나)",3,"키보드 마이크(🎤)로 말해도 돼요")}${field("bad","아쉬운 점 (한 줄에 하나)",2)}${field("who","어떤 분께 맞나요",1)}${field("memo","그 밖의 사용 메모",2)}
+  <div class=card>${evalLine(cur)}${field("use","언제·어떻게 써 봤나요 (선택)",1,"예: 출퇴근 때 한 달")}${field("good","좋았던 점 (선택, 한 줄에 하나)",3,"키보드 마이크(🎤)로 말해도 돼요")}${field("bad","아쉬운 점 (선택)",2)}${field("who","어떤 분께 맞나요",1)}${field("memo","그 밖의 사용 메모",2)}
   ${cur.kind=="trial"?`<label><input type=checkbox style="width:auto" ${cur.photos?"checked":""} onchange="cur.photos=this.checked?'ready':'';save();recheck()"> 실제 상품 사진을 찍어 올릴 준비가 됐어요 (체험단 필수)</label>`:""}</div>
   ${aiOn()?`<button class="b" id=ab onclick="aiDraft()">AI로 후기 만들고 복사</button><div class=muted id=ai style="white-space:pre-line"></div><button class="b g" onclick="gen()">간단 템플릿 초안(AI 없이)</button>`
   :`<button class="b" onclick="gen()">후기 초안 만들기</button><button class="b g" onclick="askClaude()">더 자연스럽게: Claude에게 보낼 요청 복사</button>`}
@@ -97,6 +152,6 @@ async function saveCfg(){localStorage.setItem("cra.cfg",JSON.stringify({api:$("#
   try{const u=await call("/usage");$("#cu").textContent=`연결됨 · 이번 달 $${u.monthUSD} / 한도 $${u.capUSD}`}catch(e){$("#cu").textContent="연결 실패: "+e.message}}
 async function bk(){alert(await copy(JSON.stringify(S))?"복사했어요":"복사 실패")}
 function rs(){try{const d=JSON.parse($("#rs").value);if(!Array.isArray(d.items)||!Array.isArray(d.stats))throw 0;S=d;save();tab=0;cur=null;render()}catch(e){alert("형식이 맞지 않아요")}}
-[0,1,2,3].forEach(i=>$("#t"+i).onclick=()=>{tab=i;if(i!==0)cur=null;render()});
+[0,1,2,3,4].forEach(i=>$("#t"+i).onclick=()=>{tab=i;if(i!==0)cur=null;render()});
 render();
 </script></body></html>
