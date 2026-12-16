@@ -52,6 +52,12 @@ class Core(unittest.TestCase):
         core.record_stats(self.c, 130, 2, 7000000, 12, 60, date(2026, 12, 23))
         t = core.stats_trend(self.c); self.assertEqual((t[1]["d_score"], t[1]["d_helpful"]), (28, 2))
 
+    def test_reminder(self):
+        self.assertIsNone(core.build_reminder(self.c, T))
+        core.import_list(self.c, "텀블러 12/17\n청소기 12/30\n양말 12/14", today=T)
+        m = core.build_reminder(self.c, T)
+        self.assertIn("D-1 · 텀블러", m); self.assertIn("기한 지남 · 양말", m); self.assertNotIn("청소기", m)
+
     def test_trial_due_counts_invite_day(self):
         self.assertEqual(core.trial_due("2026-12-01"), "2026-12-14")  # 14 days incl. invite day
 

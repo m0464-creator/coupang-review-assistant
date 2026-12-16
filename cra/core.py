@@ -173,6 +173,22 @@ def record_stats(conn, score, helpful, rank, written, writable, day=None):
     conn.execute("INSERT OR REPLACE INTO stats VALUES(?,?,?,?,?,?)",
                  ((day or date.today()).isoformat(), score, helpful, rank, written, writable)); conn.commit()
 
+def build_reminder(conn, today=None, within=3):
+    """Text listing unfinished reviews due within `within` days (overdue included); None if nothing to say."""
+    rows = [r for r in list_reviews(conn, today) if r["dday"] is not None and r["dday"] <= within]
+    if not rows:
+        return None
+    lines = [("⚠️ 기한 지남" if r["dday"] < 0 else f"D-{r['dday']}") + f" · {'[체험단] ' if r['kind']=='trial' else ''}{r['product']}"
+             for r in rows]
+    return "쿠팡 후기 마감 임박\n" + "\n".join(lines)
+
+def send_telegram(token, chat_id, text):
+    import json, urllib.request
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage",
+                                 json.dumps({"chat_id": chat_id, "text": text}).encode(),
+                                 {"Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(req, timeout=15).read()).get("ok", False)
+
 def verify_init_data(init_data, bot_token, allowed_user_id, max_age=3600, now=None):
     """Validate Telegram Mini App initData (HMAC per Telegram docs) and that it is the owner. Returns True/False."""
     import hashlib, hmac, json, time
