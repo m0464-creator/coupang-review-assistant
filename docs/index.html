@@ -30,13 +30,13 @@ const aiOn=()=>{const c=cfg();return !!(c.api&&c.token)};
 async function call(path,body){const c=cfg();if(!aiOn())throw new Error("설정·백업 탭에서 API 주소와 암호를 먼저 입력하세요");
   const r=await fetch(c.api.replace(/\/$/,"")+path,{method:body?"POST":"GET",headers:{authorization:"Bearer "+c.token,"content-type":"application/json"},body:body?JSON.stringify({...body,requestId:crypto.randomUUID()}):undefined});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.msg||j.error||("오류 "+r.status));return j}
-async function shrink(file){const b=await createImageBitmap(file),s=Math.min(1,1568/Math.max(b.width,b.height)),c=document.createElement("canvas");
+async function shrink(file){const b=await createImageBitmap(file).catch(()=>{throw new Error("이미지를 읽지 못했어요(형식 문제). PNG/JPEG 캡처로 다시 시도하세요")}),s=Math.min(1,1568/Math.max(b.width,b.height)),c=document.createElement("canvas");
   c.width=Math.round(b.width*s);c.height=Math.round(b.height*s);c.getContext("2d").drawImage(b,0,0,c.width,c.height);return c.toDataURL("image/jpeg",0.85).split(",")[1]}
 async function capture(files){const st=$("#cs");let lines=[],cost=0;
   try{for(let i=0;i<files.length;i++){st.textContent=`읽는 중 ${i+1}/${files.length}…`;
     const j=await call("/extract",{mediaType:"image/jpeg",data:await shrink(files[i])});cost+=j.costUSD;lines.push(...j.items.map(x=>x.product+(x.due?" "+x.due:"")))}
     $("#pt").value=($("#pt").value?$("#pt").value+"\n":"")+lines.join("\n");st.textContent=`${lines.length}개 인식. 내용 확인 후 아래 [추가]를 누르세요. (비용 약 $${cost.toFixed(4)})`}
-  catch(e){st.textContent="실패: "+e.message}}
+  catch(e){st.textContent="실패: "+e.message;alert("캡처 인식 실패\n"+e.message)}}
 async function aiDraft(){const b=$("#ab");b.disabled=true;b.textContent="후기 쓰는 중…";
   try{const j=await call("/draft",{item:cur,history:S.items.filter(i=>i.id!==cur.id&&i.draft).map(i=>i.draft)});cur.draft=j.text;save();render();
     $("#ai").textContent=`AI 생성 완료${j.retried?" (검사 후 1회 재작성)":""} · 이번 달 $${j.monthUSD} / 한도 $${j.capUSD}`}
@@ -78,7 +78,7 @@ async function doCopy(){const r=CRA.check(cur,cur.draft,S.items);if(r.errors.len
 function done(){cur.status="done";cur.doneOn=CRA.ymd(new Date());save();const n=CRA.sorted(S.items)[0];cur=n||null;render();scrollTo(0,0)}
 function imp(m){m.innerHTML=(aiOn()?`<div class=card><b>캡처로 가져오기</b><div class=muted>리뷰관리 화면 캡처를 여러 장 골라도 돼요.</div><input type=file accept="image/*" multiple onchange="capture(this.files)"><div class=muted id=cs></div></div>`:"")+`<div class=card><label>리뷰관리 화면의 상품명·마감일을 붙여넣기 (한 줄에 하나)</label><textarea id=pt rows=8 placeholder="무선 청소기 12/20&#10;텀블러 2026.12.18 마감"></textarea>
   <button class=b onclick="doImp('normal')">일반 후기로 추가</button><button class="b g" onclick="doImp('trial')">체험단 후기로 추가</button>
-  <div class=muted>캡처 화면은 Claude 채팅에 올리면 이 형식의 목록으로 바꿔 드려요. 체험단은 초대일+13일이 기한이에요.</div></div>
+  <div class=muted>체험단은 초대일+13일이 기한이에요.</div></div>
   <div class=card><b>체험단 기한 계산</b><input id=iv type=date oninput="$('#iv2').textContent=this.value?'작성 기한: '+CRA.trialDue(this.value):''"><div id=iv2></div></div>`}
 function doImp(k){const r=CRA.importItems(S.items,$("#pt").value,k);save();alert(`추가 ${r.added}건, 중복 ${r.skipped}건`);tab=0;render()}
 function stats(m){const t=CRA.trend(S.stats);
