@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="쿠팡후기">
+<title>쿠팡 후기</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.45 -apple-system,sans-serif;background:#f4f5f7;color:#111;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{position:sticky;top:0;background:#fff;border-bottom:1px solid #ddd;display:flex;z-index:2}
+header button{flex:1;padding:12px 0;border:0;background:none;font-size:15px}header button.on{font-weight:700;border-bottom:3px solid #346aff}
+main{padding:10px;max-width:640px;margin:auto}.card{background:#fff;border-radius:12px;padding:12px;margin:8px 0;box-shadow:0 1px 2px #0002}
+.urgent{border-left:5px solid #e5484d}.tag{font-size:12px;border-radius:6px;padding:1px 6px;background:#e8eefc;margin-right:4px}.trial{background:#ffe8c7}
+textarea,input{width:100%;font:16px/1.4 inherit;padding:9px;border:1px solid #ccc;border-radius:8px;margin:4px 0}
+button.b{width:100%;padding:13px;border:0;border-radius:10px;font-size:16px;margin:4px 0;background:#346aff;color:#fff}button.g{background:#e6e8ee;color:#111}button.ok{background:#1f9d55}
+button:disabled{opacity:.4}.err{color:#c62828}.warn{color:#b26a00}.muted{color:#666;font-size:13px}label{font-size:13px;color:#555}
+</style></head><body>
+<header><button id=t0>목록</button><button id=t1>가져오기</button><button id=t2>성과</button><button id=t3>백업</button></header>
+<main id=m></main>
+<script src="logic.js"></script>
+<script>
+const KEY="cra.v1", $=(s)=>document.querySelector(s);
+let S=JSON.parse(localStorage.getItem(KEY)||'{"items":[],"stats":[]}'), tab=0, cur=null;
+const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
+const esc=(s)=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ddl=(d)=>d===null?"마감 미정":d<0?`기한 ${-d}일 지남`:d===0?"오늘 마감":`D-${d}`;
+const copy=async(t)=>{try{await navigator.clipboard.writeText(t);return true}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();const ok=document.execCommand("copy");a.remove();return ok}};
+
+function render(){
+  [0,1,2,3].forEach(i=>$("#t"+i).className=i===tab?"on":"");
+  const m=$("#m"); if(tab===0&&cur) return detail(m); if(tab===0) return list(m);
+  if(tab===1) return imp(m); if(tab===2) return stats(m); return backup(m);
+}
+function list(m){
+  const rows=CRA.sorted(S.items), done=S.items.length-rows.length;
+  m.innerHTML=`<div class=muted>남은 후기 ${rows.length}건 · 완료 ${done}건</div>`+(rows.length?`<button class=b onclick="open_(${rows[0].id})">▶ 다음 후기 쓰기: ${esc(rows[0].product)}</button>`:'<div class=card>미작성 후기가 없어요. [가져오기]에서 추가하세요.</div>')+
+  rows.map(r=>`<div class="card ${r.dday!==null&&r.dday<=3?"urgent":""}" onclick="open_(${r.id})"><span class="tag ${r.kind=="trial"?"trial":""}">${r.kind=="trial"?"체험단":"일반"}</span><b>${esc(r.product)}</b><div class=muted>${ddl(r.dday)} · ${r.memo||r.good?"메모 있음":"메모 없음"}${r.draft?" · 초안 있음":""}</div></div>`).join("");
+}
+function open_(id){cur=S.items.find(i=>i.id===id);tab=0;render();scrollTo(0,0)}
+function field(k,label,rows,ph){return `<label>${label}</label><textarea rows=${rows} placeholder="${ph||""}" oninput="cur.${k}=this.value;save();recheck()">${esc(cur[k])}</textarea>`}
+function detail(m){
+  m.innerHTML=`<button class="b g" onclick="cur=null;render()">← 목록</button><div class=card><span class="tag ${cur.kind=="trial"?"trial":""}">${cur.kind=="trial"?"체험단":"일반"}</span><b>${esc(cur.product)}</b>
+  <div class=muted>${cur.due?cur.due+" · "+ddl(CRA.sorted([cur])[0]?.dday??null):"마감 미정"}</div></div>
+  <div class=card>${field("use","언제·어떻게 써 봤나요",1,"예: 출퇴근 때 한 달")}${field("good","좋았던 점 (한 줄에 하나)",3,"키보드 마이크(🎤)로 말해도 돼요")}${field("bad","아쉬운 점 (한 줄에 하나)",2)}${field("who","어떤 분께 맞나요",1)}${field("memo","그 밖의 사용 메모",2)}
+  ${cur.kind=="trial"?`<label><input type=checkbox style="width:auto" ${cur.photos?"checked":""} onchange="cur.photos=this.checked?'ready':'';save();recheck()"> 실제 상품 사진을 찍어 올릴 준비가 됐어요 (체험단 필수)</label>`:""}</div>
+  <button class="b" onclick="gen()">후기 초안 만들기</button><button class="b g" onclick="askClaude()">더 자연스럽게: Claude에게 보낼 요청 복사</button>
+  <div class=card><label>후기 (Claude 답변을 여기에 붙여넣어도 돼요)</label><textarea id=dr rows=9 oninput="cur.draft=this.value;save();recheck()">${esc(cur.draft)}</textarea><div id=q></div></div>
+  <button class="b ok" id=cp onclick="doCopy()">문구 복사</button><button class="b ${cur.status=="copied"?"ok":"g"}" id=dn onclick="done()" ${cur.status=="copied"?"":"disabled"}>쿠팡에 등록했어요 → 다음 후기</button>`;
+  recheck();
+}
+function recheck(){
+  if(!cur||!$("#q")) return; const r=CRA.check(cur,cur.draft,S.items);
+  $("#q").innerHTML=(cur.draft.trim()?r.errors.map(e=>`<div class=err>✖ ${esc(e)}</div>`).join("")+r.warnings.map(w=>`<div class=warn>⚠ ${esc(w)}</div>`).join("")+(r.errors.length?"":'<div>✔ 품질 검사 통과</div>')+`<div class=muted>${CRA.finalText(cur,cur.draft).length}자</div>`:"");
+  $("#cp").disabled=!!r.errors.length||!cur.draft.trim();
+}
+function gen(){cur.draft=CRA.generateDraft(cur);save();render()}
+async function askClaude(){alert(await copy(CRA.claudePrompt(cur,cur))?"복사했어요. Claude 채팅에 붙여넣고, 받은 후기를 아래 칸에 붙여넣으세요.":"복사 실패")}
+async function doCopy(){const r=CRA.check(cur,cur.draft,S.items);if(r.errors.length)return recheck();
+  cur.status="copied";save();$("#dn").disabled=false;$("#dn").className="b ok";
+  if(await copy(CRA.finalText(cur,cur.draft)))alert("복사했어요. 쿠팡 리뷰 화면에 붙여넣고 직접 등록하세요."+(cur.kind=="trial"?"\n(사진도 꼭 올려 주세요)":""));
+  else{$("#dr").value=CRA.finalText(cur,cur.draft);$("#dr").focus();$("#dr").select();alert("자동 복사가 안 됐어요. 선택된 글자를 길게 눌러 '복사'를 누르세요.")}}
+function done(){cur.status="done";cur.doneOn=CRA.ymd(new Date());save();const n=CRA.sorted(S.items)[0];cur=n||null;render();scrollTo(0,0)}
+function imp(m){m.innerHTML=`<div class=card><label>리뷰관리 화면의 상품명·마감일을 붙여넣기 (한 줄에 하나)</label><textarea id=pt rows=8 placeholder="무선 청소기 12/20&#10;텀블러 2026.12.18 마감"></textarea>
+  <button class=b onclick="doImp('normal')">일반 후기로 추가</button><button class="b g" onclick="doImp('trial')">체험단 후기로 추가</button>
+  <div class=muted>캡처 화면은 Claude 채팅에 올리면 이 형식의 목록으로 바꿔 드려요. 체험단은 초대일+13일이 기한이에요.</div></div>
+  <div class=card><b>체험단 기한 계산</b><input id=iv type=date oninput="$('#iv2').textContent=this.value?'작성 기한: '+CRA.trialDue(this.value):''"><div id=iv2></div></div>`}
+function doImp(k){const r=CRA.importItems(S.items,$("#pt").value,k);save();alert(`추가 ${r.added}건, 중복 ${r.skipped}건`);tab=0;render()}
+function stats(m){const t=CRA.trend(S.stats);
+  m.innerHTML=`<div class=card><b>오늘 기록</b><input id=a1 type=number inputmode=numeric placeholder="리뷰 점수"><input id=a2 type=number inputmode=numeric placeholder="도움 수"><input id=a3 type=number inputmode=numeric placeholder="작성 완료 건수"><input id=a4 type=number inputmode=numeric placeholder="랭킹"><button class=b onclick="addStat()">기록</button></div>`+
+  t.slice().reverse().map(s=>`<div class=card>${s.day}<br>점수 ${s.score}${s.dScore!==undefined?` (${s.dScore>=0?"+":""}${s.dScore})`:""} · 도움 ${s.helpful}${s.dHelpful!==undefined?` (${s.dHelpful>=0?"+":""}${s.dHelpful})`:""} · 작성 ${s.written}건 · 랭킹 ${Number(s.rank).toLocaleString()}</div>`).join("")}
+function addStat(){const v=[1,2,3,4].map(i=>Number($("#a"+i).value));if(v.some(x=>!isFinite(x)||$("#a"+(v.indexOf(x)+1)).value===""))return alert("네 칸을 모두 입력하세요");
+  const day=CRA.ymd(new Date());S.stats=S.stats.filter(s=>s.day!==day);S.stats.push({day,score:v[0],helpful:v[1],written:v[2],rank:v[3]});save();render()}
+function backup(m){m.innerHTML=`<div class=card><b>백업</b><div class=muted>데이터는 이 폰의 브라우저에만 저장돼요. 가끔 복사해 메모 앱에 보관하세요.</div><button class=b onclick="bk()">전체 데이터 복사</button>
+  <textarea id=rs rows=5 placeholder="복원할 데이터를 붙여넣기"></textarea><button class="b g" onclick="rs()">복원</button></div>`}
+async function bk(){alert(await copy(JSON.stringify(S))?"복사했어요":"복사 실패")}
+function rs(){try{const d=JSON.parse($("#rs").value);if(!Array.isArray(d.items)||!Array.isArray(d.stats))throw 0;S=d;save();tab=0;cur=null;render()}catch(e){alert("형식이 맞지 않아요")}}
+[0,1,2,3].forEach(i=>$("#t"+i).onclick=()=>{tab=i;if(i!==0)cur=null;render()});
+render();
+</script></body></html>
