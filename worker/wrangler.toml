@@ -1,0 +1,18 @@
+name = "coupang-review-api"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGIN = "https://m0464-creator.github.io"   # Pages origin (scheme+host only). Blog systems are never listed.
+MONTHLY_CAP_USD = "3"                                # app-level hard stop; also set a spend limit on the Anthropic workspace
+DAILY_CALL_CAP = "150"
+MODEL_DRAFT = "claude-sonnet-5-5"
+MODEL_EXTRACT = "claude-haiku-5-5"
+EFFORT = "low"
+
+# Create with: npx wrangler kv namespace create STATE   then paste the id below.
+[[kv_namespaces]]
+binding = "STATE"
+id = "REPLACE_WITH_KV_ID"
+
+# Secrets (never in git): npx wrangler secret put ANTHROPIC_API_KEY ; npx wrangler secret put APP_TOKEN

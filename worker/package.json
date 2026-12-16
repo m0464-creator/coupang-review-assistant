@@ -1,0 +1,8 @@
+{
+  "name": "coupang-review-api",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node test.js" },
+  "dependencies": { "@anthropic-ai/sdk": "^1.0.0" },
+  "devDependencies": { "wrangler": "^4.0.0" }
+}

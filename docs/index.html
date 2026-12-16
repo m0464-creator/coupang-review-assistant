@@ -24,6 +24,23 @@ const esc=(s)=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"
 const ddl=(d)=>d===null?"마감 미정":d<0?`기한 ${-d}일 지남`:d===0?"오늘 마감":`D-${d}`;
 const copy=async(t)=>{try{await navigator.clipboard.writeText(t);return true}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();const ok=document.execCommand("copy");a.remove();return ok}};
 
+// ---- AI backend (optional; the app still works fully without it) ----
+const cfg=()=>JSON.parse(localStorage.getItem("cra.cfg")||"{}");   // kept outside the backup data on purpose
+const aiOn=()=>{const c=cfg();return !!(c.api&&c.token)};
+async function call(path,body){const c=cfg();if(!aiOn())throw new Error("설정·백업 탭에서 API 주소와 암호를 먼저 입력하세요");
+  const r=await fetch(c.api.replace(/\/$/,"")+path,{method:body?"POST":"GET",headers:{authorization:"Bearer "+c.token,"content-type":"application/json"},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.msg||j.error||("오류 "+r.status));return j}
+async function shrink(file){const b=await createImageBitmap(file),s=Math.min(1,1568/Math.max(b.width,b.height)),c=document.createElement("canvas");
+  c.width=Math.round(b.width*s);c.height=Math.round(b.height*s);c.getContext("2d").drawImage(b,0,0,c.width,c.height);return c.toDataURL("image/jpeg",0.85).split(",")[1]}
+async function capture(files){const st=$("#cs");let lines=[],cost=0;
+  try{for(let i=0;i<files.length;i++){st.textContent=`읽는 중 ${i+1}/${files.length}…`;
+    const j=await call("/extract",{mediaType:"image/jpeg",data:await shrink(files[i])});cost+=j.costUSD;lines.push(...j.items.map(x=>x.product+(x.due?" "+x.due:"")))}
+    $("#pt").value=($("#pt").value?$("#pt").value+"\n":"")+lines.join("\n");st.textContent=`${lines.length}개 인식. 내용 확인 후 아래 [추가]를 누르세요. (비용 약 $${cost.toFixed(4)})`}
+  catch(e){st.textContent="실패: "+e.message}}
+async function aiDraft(){const b=$("#ab");b.disabled=true;b.textContent="후기 쓰는 중…";
+  try{const j=await call("/draft",{item:cur,history:S.items.filter(i=>i.id!==cur.id&&i.draft).map(i=>i.draft)});cur.draft=j.text;save();render();
+    $("#ai").textContent=`AI 생성 완료${j.retried?" (검사 후 1회 재작성)":""} · 이번 달 $${j.monthUSD} / 한도 $${j.capUSD}`}
+  catch(e){b.disabled=false;b.textContent="AI로 후기 만들기";alert(e.message)}}
 function render(){
   [0,1,2,3].forEach(i=>$("#t"+i).className=i===tab?"on":"");
   const m=$("#m"); if(tab===0&&cur) return detail(m); if(tab===0) return list(m);
@@ -41,7 +58,8 @@ function detail(m){
   <div class=muted>${cur.due?cur.due+" · "+ddl(CRA.sorted([cur])[0]?.dday??null):"마감 미정"}</div></div>
   <div class=card>${field("use","언제·어떻게 써 봤나요",1,"예: 출퇴근 때 한 달")}${field("good","좋았던 점 (한 줄에 하나)",3,"키보드 마이크(🎤)로 말해도 돼요")}${field("bad","아쉬운 점 (한 줄에 하나)",2)}${field("who","어떤 분께 맞나요",1)}${field("memo","그 밖의 사용 메모",2)}
   ${cur.kind=="trial"?`<label><input type=checkbox style="width:auto" ${cur.photos?"checked":""} onchange="cur.photos=this.checked?'ready':'';save();recheck()"> 실제 상품 사진을 찍어 올릴 준비가 됐어요 (체험단 필수)</label>`:""}</div>
-  <button class="b" onclick="gen()">후기 초안 만들기</button><button class="b g" onclick="askClaude()">더 자연스럽게: Claude에게 보낼 요청 복사</button>
+  ${aiOn()?`<button class="b" id=ab onclick="aiDraft()">AI로 후기 만들기</button><div class=muted id=ai></div><button class="b g" onclick="gen()">간단 템플릿 초안(AI 없이)</button>`
+  :`<button class="b" onclick="gen()">후기 초안 만들기</button><button class="b g" onclick="askClaude()">더 자연스럽게: Claude에게 보낼 요청 복사</button>`}
   <div class=card><label>후기 (Claude 답변을 여기에 붙여넣어도 돼요)</label><textarea id=dr rows=9 oninput="cur.draft=this.value;save();recheck()">${esc(cur.draft)}</textarea><div id=q></div></div>
   <button class="b ok" id=cp onclick="doCopy()">문구 복사</button><button class="b ${cur.status=="copied"?"ok":"g"}" id=dn onclick="done()" ${cur.status=="copied"?"":"disabled"}>쿠팡에 등록했어요 → 다음 후기</button>`;
   recheck();
@@ -58,7 +76,7 @@ async function doCopy(){const r=CRA.check(cur,cur.draft,S.items);if(r.errors.len
   if(await copy(CRA.finalText(cur,cur.draft)))alert("복사했어요. 쿠팡 리뷰 화면에 붙여넣고 직접 등록하세요."+(cur.kind=="trial"?"\n(사진도 꼭 올려 주세요)":""));
   else{$("#dr").value=CRA.finalText(cur,cur.draft);$("#dr").focus();$("#dr").select();alert("자동 복사가 안 됐어요. 선택된 글자를 길게 눌러 '복사'를 누르세요.")}}
 function done(){cur.status="done";cur.doneOn=CRA.ymd(new Date());save();const n=CRA.sorted(S.items)[0];cur=n||null;render();scrollTo(0,0)}
-function imp(m){m.innerHTML=`<div class=card><label>리뷰관리 화면의 상품명·마감일을 붙여넣기 (한 줄에 하나)</label><textarea id=pt rows=8 placeholder="무선 청소기 12/20&#10;텀블러 2026.12.18 마감"></textarea>
+function imp(m){m.innerHTML=(aiOn()?`<div class=card><b>캡처로 가져오기</b><div class=muted>리뷰관리 화면 캡처를 여러 장 골라도 돼요.</div><input type=file accept="image/*" multiple onchange="capture(this.files)"><div class=muted id=cs></div></div>`:"")+`<div class=card><label>리뷰관리 화면의 상품명·마감일을 붙여넣기 (한 줄에 하나)</label><textarea id=pt rows=8 placeholder="무선 청소기 12/20&#10;텀블러 2026.12.18 마감"></textarea>
   <button class=b onclick="doImp('normal')">일반 후기로 추가</button><button class="b g" onclick="doImp('trial')">체험단 후기로 추가</button>
   <div class=muted>캡처 화면은 Claude 채팅에 올리면 이 형식의 목록으로 바꿔 드려요. 체험단은 초대일+13일이 기한이에요.</div></div>
   <div class=card><b>체험단 기한 계산</b><input id=iv type=date oninput="$('#iv2').textContent=this.value?'작성 기한: '+CRA.trialDue(this.value):''"><div id=iv2></div></div>`}
@@ -68,8 +86,12 @@ function stats(m){const t=CRA.trend(S.stats);
   t.slice().reverse().map(s=>`<div class=card>${s.day}<br>점수 ${s.score}${s.dScore!==undefined?` (${s.dScore>=0?"+":""}${s.dScore})`:""} · 도움 ${s.helpful}${s.dHelpful!==undefined?` (${s.dHelpful>=0?"+":""}${s.dHelpful})`:""} · 작성 ${s.written}건 · 랭킹 ${Number(s.rank).toLocaleString()}</div>`).join("")}
 function addStat(){const v=[1,2,3,4].map(i=>Number($("#a"+i).value));if(v.some(x=>!isFinite(x)||$("#a"+(v.indexOf(x)+1)).value===""))return alert("네 칸을 모두 입력하세요");
   const day=CRA.ymd(new Date());S.stats=S.stats.filter(s=>s.day!==day);S.stats.push({day,score:v[0],helpful:v[1],written:v[2],rank:v[3]});save();render()}
-function backup(m){m.innerHTML=`<div class=card><b>백업</b><div class=muted>데이터는 이 폰의 브라우저에만 저장돼요. 가끔 복사해 메모 앱에 보관하세요.</div><button class=b onclick="bk()">전체 데이터 복사</button>
+function backup(m){const c=cfg();m.innerHTML=`<div class=card><b>AI 연결 (선택)</b><div class=muted>API 주소와 암호는 이 폰에만 저장돼요. 백업에는 포함되지 않아요.</div>
+  <input id=ca placeholder="https://…workers.dev" value="${esc(c.api||"")}" autocapitalize=off><input id=ct type=password placeholder="암호" value="${esc(c.token||"")}">
+  <button class=b onclick="saveCfg()">저장 후 사용량 확인</button><div class=muted id=cu></div></div>`+`<div class=card><b>백업</b><div class=muted>데이터는 이 폰의 브라우저에만 저장돼요. 가끔 복사해 메모 앱에 보관하세요.</div><button class=b onclick="bk()">전체 데이터 복사</button>
   <textarea id=rs rows=5 placeholder="복원할 데이터를 붙여넣기"></textarea><button class="b g" onclick="rs()">복원</button></div>`}
+async function saveCfg(){localStorage.setItem("cra.cfg",JSON.stringify({api:$("#ca").value.trim(),token:$("#ct").value.trim()}));
+  try{const u=await call("/usage");$("#cu").textContent=`연결됨 · 이번 달 $${u.monthUSD} / 한도 $${u.capUSD}`}catch(e){$("#cu").textContent="연결 실패: "+e.message}}
 async function bk(){alert(await copy(JSON.stringify(S))?"복사했어요":"복사 실패")}
 function rs(){try{const d=JSON.parse($("#rs").value);if(!Array.isArray(d.items)||!Array.isArray(d.stats))throw 0;S=d;save();tab=0;cur=null;render()}catch(e){alert("형식이 맞지 않아요")}}
 [0,1,2,3].forEach(i=>$("#t"+i).onclick=()=>{tab=i;if(i!==0)cur=null;render()});

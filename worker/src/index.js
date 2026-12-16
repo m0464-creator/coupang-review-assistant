@@ -1,0 +1,117 @@
+// Independent AI backend for the Coupang review app. Holds the API key; the phone never sees it.
+// Endpoints: POST /extract (screenshot -> product/deadline list), POST /draft (experience -> review + quality check),
+//            GET /usage. Every call needs the owner's bearer token, a matching Origin, and stays under the monthly cap.
+import CRA from "../../docs/logic.js";
+
+// $ per 1M tokens (in, out). Cached from Anthropic pricing 2026-11-03; unknown model => most expensive (conservative cap).
+const PRICES = { "claude-haiku-5-5": [0.1, 0.5], "claude-sonnet-5-5": [2, 10], "claude-opus-5-5": [4, 20] };
+const FALLBACK_PRICE = [8, 40];
+const MAX_IMAGE_B64 = 5_500_000;
+const J = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", ...extra } });
+const kst = () => new Date(Date.now() + 9 * 3600e3).toISOString();
+const month = () => kst().slice(0, 7), day = () => kst().slice(0, 10);
+
+function safeEqual(a, b) { // constant-time-ish compare
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0;
+}
+const cost = (model, u) => { const [pi, po] = PRICES[model] || FALLBACK_PRICE; return ((u.input_tokens || 0) * pi + (u.output_tokens || 0) * po) / 1e6; };
+const num = async (kv, k) => Number((await kv.get(k)) || 0);
+
+async function guard(req, env) {
+  const origin = req.headers.get("origin") || "";
+  const cors = { "access-control-allow-origin": env.ALLOWED_ORIGIN, "access-control-allow-headers": "authorization,content-type", "vary": "origin" };
+  if (req.method === "OPTIONS") return { res: new Response(null, { status: 204, headers: cors }) };
+  if (origin !== env.ALLOWED_ORIGIN) return { res: J({ error: "origin" }, 403) };
+  const failKey = "authfail:" + day();
+  if ((await num(env.STATE, failKey)) >= 20) return { res: J({ error: "locked today" }, 429, cors) };
+  const tok = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
+  if (!safeEqual(tok, env.APP_TOKEN || "")) { await env.STATE.put(failKey, String((await num(env.STATE, failKey)) + 1)); return { res: J({ error: "auth" }, 401, cors) }; }
+  return { cors };
+}
+
+async function budget(env) {
+  const cap = Number(env.MONTHLY_CAP_USD || 3), dayCap = Number(env.DAILY_CALL_CAP || 150);
+  const spent = await num(env.STATE, "spend:" + month()), calls = await num(env.STATE, "calls:" + day());
+  return { cap, spent, calls, ok: spent < cap && calls < dayCap };
+}
+async function charge(env, model, usage) {
+  const c = cost(model, usage || {});
+  await env.STATE.put("spend:" + month(), String((await num(env.STATE, "spend:" + month())) + c));
+  await env.STATE.put("calls:" + day(), String((await num(env.STATE, "calls:" + day())) + 1));
+  return c;
+}
+const textOf = (r) => (r.content || []).filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+const ask = (ai, env, model, system, content, maxTokens) => ai.messages.create({
+  model, max_tokens: maxTokens, system, messages: [{ role: "user", content }],
+  ...(env.EFFORT ? { output_config: { effort: env.EFFORT } } : {}),
+});
+
+async function extract(body, env, ai) {
+  if (!/^image\/(jpeg|png|webp)$/.test(body.mediaType || "") || typeof body.data !== "string" || body.data.length > MAX_IMAGE_B64) throw Object.assign(new Error("bad image"), { status: 400 });
+  const model = env.MODEL_EXTRACT || "claude-haiku-5-5";
+  const system = "쿠팡 '리뷰관리 > 작성 가능한 후기' 화면 캡처에서 미작성 상품 목록을 읽는다. 화면에 보이는 것만 쓴다. " +
+    "각 상품마다 {\"product\": 상품명(옵션이 보이면 뒤에 붙임), \"due\": 작성 마감일 YYYY-MM-DD 또는 null} 인 JSON 배열만 출력한다. " +
+    "마감일이 'D-5', '5일 남음', '12.30까지' 같은 형태면 오늘 날짜(" + day() + ")를 기준으로 날짜로 바꾼다. 마감 표시가 없으면 null. 설명이나 코드블록 없이 JSON 배열만.";
+  const r = await ask(ai, env, model, system, [{ type: "image", source: { type: "base64", media_type: body.mediaType, data: body.data } }, { type: "text", text: "미작성 상품 목록을 JSON 배열로." }], 4000);
+  const m = textOf(r).match(/\[[\s\S]*\]/);
+  let items = []; try { items = JSON.parse(m ? m[0] : "[]"); } catch { items = []; }
+  items = items.filter((i) => i && typeof i.product === "string" && i.product.trim()).slice(0, 100)
+    .map((i) => ({ product: i.product.trim().slice(0, 150), due: /^\d{4}-\d{2}-\d{2}$/.test(i.due || "") ? i.due : null }));
+  return { out: { items }, model, usage: r.usage };
+}
+
+const STYLE = "당신은 쿠팡 구매후기를 대신 정리해 주는 도우미다. 반드시 지킬 것:\n" +
+  "1) 사용자가 입력한 경험(아래 '내 경험')에 있는 사실만 쓴다. 없는 기능·수치·기간·비교·가격·사용 상황을 절대 지어내지 않는다. 입력에 없는 숫자는 쓰지 않는다.\n" +
+  "2) 말투: 해요체, 담백하고 사람이 직접 쓴 느낌. 과장·광고 문구(최고, 무조건, 강추, 인생템 등) 금지. 장점만 나열하지 말고 입력된 아쉬운 점도 반영한다.\n" +
+  "3) 링크·URL·이모지 남발·소제목·Q&A 형식 금지. 스펙 나열보다 실사용 장면 중심.\n" +
+  "4) 분량: 일반 후기는 3~8문장, 체험단 후기는 공백 포함 250~600자.\n" +
+  "5) 의료·건강 효능 주장 금지. 대가성 문구는 내가 따로 붙이니 쓰지 않는다.\n" +
+  "6) 후기 본문만 출력한다(머리말, 설명, 따옴표 없음).";
+
+async function draft(body, env, ai) {
+  const it = body.item || {};
+  const item = { id: it.id, product: String(it.product || "").slice(0, 150), kind: it.kind === "trial" ? "trial" : "normal", use: it.use || "", good: it.good || "", bad: it.bad || "", who: it.who || "", memo: it.memo || "", photos: it.photos || "" };
+  if (!(item.memo + item.good + item.use).trim()) throw Object.assign(new Error("experience required"), { status: 400, msg: "실제 사용 경험을 먼저 입력해 주세요." });
+  const hist = (body.history || []).filter((d) => typeof d === "string").slice(0, 200).map((d, i) => ({ id: "h" + i, draft: d }));
+  const avoid = hist.slice(-5).map((h) => (h.draft.split(/[.!?\n]/)[0] || "").slice(0, 40)).filter(Boolean);
+  const facts = "상품: " + item.product + "\n구분: " + (item.kind === "trial" ? "체험단(제품을 제공받음)" : "일반 구매후기") + "\n내 경험:\n- 사용 상황: " + item.use + "\n- 좋았던 점: " + item.good.replace(/\n/g, " / ") +
+    "\n- 아쉬운 점: " + item.bad.replace(/\n/g, " / ") + "\n- 어떤 분께 맞는지: " + item.who + "\n- 메모: " + item.memo + (avoid.length ? "\n\n최근 후기 시작 문장과 겹치지 않게 쓰기: " + avoid.join(" | ") : "");
+  const model = env.MODEL_DRAFT || "claude-sonnet-5-5";
+  let used = { input_tokens: 0, output_tokens: 0 }, text = "", content = facts, check, tries = 0;
+  for (; tries < 2; tries++) {
+    const r = await ask(ai, env, model, STYLE, content, 2000);
+    used.input_tokens += r.usage?.input_tokens || 0; used.output_tokens += r.usage?.output_tokens || 0;
+    text = textOf(r).replace(/^["“]|["”]$/g, "");
+    check = CRA.check(item, text, hist);
+    const fixable = check.errors.filter((e) => !e.includes("사진"));   // photo ticking is the user's job, not rewriting
+    if (!fixable.length) break;
+    content = facts + "\n\n이전 초안의 문제: " + fixable.join(" ") + "\n위 문제를 고쳐 처음부터 다시 쓰기.";
+  }
+  return { out: { text, errors: check.errors, warnings: check.warnings, retried: tries > 0 }, model, usage: used };
+}
+
+export async function handle(req, env, deps) {
+  const g = await guard(req, env); if (g.res) return g.res;
+  const url = new URL(req.url), b = await budget(env);
+  if (req.method === "GET" && url.pathname === "/usage") return J({ monthUSD: +b.spent.toFixed(4), capUSD: b.cap, callsToday: b.calls }, 200, g.cors);
+  if (req.method !== "POST" || !["/extract", "/draft"].includes(url.pathname)) return J({ error: "not found" }, 404, g.cors);
+  if (!b.ok) return J({ error: "limit", msg: "이번 달(또는 오늘) 사용 한도에 도달했어요.", monthUSD: +b.spent.toFixed(4), capUSD: b.cap }, 429, g.cors);
+  try {
+    const body = await req.json();
+    const run = url.pathname === "/extract" ? extract : draft;
+    const { out, model, usage } = await run(body, env, deps.anthropic);
+    const c = await charge(env, model, usage);
+    return J({ ...out, costUSD: +c.toFixed(5), monthUSD: +(b.spent + c).toFixed(4), capUSD: b.cap }, 200, g.cors);
+  } catch (e) {
+    if (e.status === 400) return J({ error: "bad request", msg: e.msg || e.message }, 400, g.cors);
+    return J({ error: "upstream", msg: "AI 호출에 실패했어요. 잠시 후 다시 시도하세요." }, 502, g.cors);   // details stay in server logs
+  }
+}
+
+export default {
+  async fetch(req, env) {
+    const { default: Anthropic } = await import("@anthropic-ai/sdk");
+    return handle(req, env, { anthropic: new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }) });
+  },
+};
