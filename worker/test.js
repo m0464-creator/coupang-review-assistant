@@ -29,6 +29,15 @@ assert.strictEqual(r.status, 200); assert.deepStrictEqual(j.errors, []); assert.
 assert.ok(a.calls[0].messages[0].content.includes("출퇴근 때 한 달") && a.calls[0].system.includes("지어내지"));
 assert.strictEqual(a.calls[0].temperature, undefined);
 assert.ok(Math.abs((await b.usage()).spent - 0.007) < 1e-9);
+// questions block is split off the body, capped at 2, and never copied into the review text
+b = mkBudget(); a = ai([GOOD + "\n[[질문]] 소음은 어땠나요? | 배터리는요? | 세 번째는 버림"]);
+j = await (await run(req("draft", { item }), env, a, b)).json();
+assert.strictEqual(j.text, GOOD); assert.deepStrictEqual(j.questions, ["소음은 어땠나요?", "배터리는요?"]);
+j = await (await run(req("draft", { item }, { id: "noq" }), env, ai([GOOD]), mkBudget())).json(); assert.deepStrictEqual(j.questions, []);
+// invented "haven't tried it" / past-use claims trigger one rewrite, and are surfaced as a warning if they persist
+a = ai([GOOD + " 소음은 아직 확인해 보지 못했어요.", GOOD]);
+j = await (await run(req("draft", { item }, { id: "unv" }), env, a, mkBudget())).json(); assert.strictEqual(a.calls.length, 2); assert.strictEqual(j.retried, true); assert.strictEqual(j.text, GOOD);
+j = await (await run(req("draft", { item }, { id: "unv2" }), env, ai([GOOD + " 평소 쓰던 것과 달라요."]), mkBudget())).json(); assert.ok(j.warnings.some((w) => w.includes("지어냈어요")));
 
 // --- no experience => 400, no AI call, no charge; missing requestId => 400
 a = ai(["x"]); b = mkBudget();

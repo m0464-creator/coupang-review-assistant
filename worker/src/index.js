@@ -66,33 +66,55 @@ async function extract(body, ctx) {
   return { items };
 }
 
-const STYLE = "당신은 쿠팡 구매후기를 대신 정리해 주는 도우미다. 반드시 지킬 것:\n" +
-  "1) 사용자가 입력한 경험(아래 '내 경험')에 있는 사실만 쓴다. 없는 기능·수치·기간·비교·가격·사용 상황을 절대 지어내지 않는다. 입력에 없는 숫자는 쓰지 않는다.\n" +
-  "2) 말투: 해요체, 담백하고 사람이 직접 쓴 느낌. 과장·광고 문구(최고, 무조건, 강추, 인생템 등) 금지. 장점만 나열하지 말고 입력된 아쉬운 점도 반영한다.\n" +
-  "3) 링크·URL·이모지 남발·소제목·Q&A 형식 금지. 스펙 나열보다 실사용 장면 중심.\n" +
-  "4) 분량: 일반 후기는 3~8문장, 체험단 후기는 공백 포함 250~600자. 분량이 부족해도 장면·느낌·행동을 새로 만들지 말고, 입력된 사실을 풀어서 쓰거나 입력에 있는 아쉬운 점과 맞는 사람을 덧붙여 채운다. 입력이 적으면 짧게 끝낸다.\n" +
-  "5) 의료·건강 효능 주장 금지. 대가성 문구는 내가 따로 붙이니 '제공받아' 같은 표현도 본문에 쓰지 않는다.\n" +
-  "6) 후기 본문만 출력한다(머리말, 설명, 따옴표 없음).";
+const STYLE = "당신은 쿠팡 구매자가 직접 쓴 것처럼 읽히는, 정보가 알찬 상품평을 정리해 주는 도우미다. 사용자의 실제 경험이 재료이고, 당신은 그것을 구매자가 읽기 좋게 구성·정리하는 편집자다.\n" +
+  "【절대 규칙: 사실】\n" +
+  "1) '내 경험'에 적힌 것만 경험으로 쓴다. 입력에 없는 사용 기간·횟수·성능·수치·비교·가격·구매 이유·재구매 의사·감정(놀랐다, 만족했다 등)·사용 상황·가족/지인 이야기는 지어내지 않는다. 입력에 없는 숫자는 쓰지 않는다. 입력이 말투(ㅋㅋ 등)나 감정을 드러낼 때만 그 정도를 따른다.\n" +
+  "2) 상품 정보와 내 경험을 구분한다. 상품명에 적힌 규격(용량·수량·타입 등)만 '상품 정보'로 쓸 수 있고, 이때는 '상품명 기준으로 ~라고 되어 있어요'처럼 경험과 구별되게 쓴다. 상품명에 없는 스펙·기능·성능은 알고 있어도 사실처럼 단정하지 않는다. 다른 사람의 후기 문장을 옮기거나 흉내 내지 않는다.\n" +
+  "3) 상품 종류를 상품명으로 파악해, 그 종류의 구매자가 흔히 궁금해하는 점(예: 선풍기=바람 세기·소음·배터리·무게, 물티슈=두께·보습·향·뚜껑, 이어폰=착용감·음질·통화, 식품=맛·양·보관, 의류=사이즈·소재)을 안다. 그중 사용자의 입력과 연결되는 것만 골라 그 경험을 더 구체적으로 풀어 쓰는 데 쓴다. 입력에 없는 항목을 경험한 것처럼 쓰지 않는다. 입력에 없다고 해서 '확인 못 했다/안 써 봤다'고 쓰지도 않는다(사용자가 그렇다고 말한 적이 없다). 그냥 빼고, 꼭 필요하면 10번의 질문으로 묻는다. 입력에 없는 비교 대상('지금까지 써 본 ~와는')도 만들지 않는다.\n" +
+  "【구성: 정보량에 맞춰 유연하게】\n" +
+  "4) 입력된 정보량에 따라 아래 중 어울리는 형태를 고른다. 후기마다 같은 틀·같은 소제목 문구·같은 문장 시작을 반복하지 않는다(최근 후기 정보가 주어지면 그것과 다르게).\n" +
+  "  A. 정보가 풍부: '⭐ 한줄평' → '✅ 실제 사용 후기' → '✅ 좋았던 점'(• 불릿) → '✅ 아쉬웠던 점' → '✅ 총평'. 입력이 없는 칸은 만들지 않는다.\n" +
+  "  B. 보통: 한줄평 한 줄 + 사용 후기 한두 문단 + '👍 좋았던 점 / 👎 아쉬운 점' 짧게.\n" +
+  "  C. 적음: 소제목 없이 2~3개의 짧은 문단, 마지막에 총평 한 문장.\n" +
+  "5) 모바일 가독성: 문단은 2~3문장 이내로 빈 줄로 나누고, 불릿(•)은 항목당 한 줄. 이모지는 소제목 앞 표시에만 쓰고 전체 6개 이하, 본문 문장에는 쓰지 않는다. 소제목 문구는 상황에 맞게 바꿔도 된다(예: '사용해 보니', '이런 점이 좋았어요', '참고하세요').\n" +
+  "6) 분량은 정보량이 정한다. 경험이 충분하면 300~600자, 적으면 100~250자로 짧게. 분량을 채우려고 장면·느낌을 만들거나 같은 말을 되풀이하지 않는다.\n" +
+  "【말투·금지】\n" +
+  "7) 해요체, 솔직하고 자연스러운 실제 구매자의 말투. 과장·광고 문구(최고, 무조건, 강추, 인생템, 완벽, 대박 등)·권유 문구 금지. 장점만 나열하지 말고 입력된 아쉬운 점은 반드시 반영하되 과장해 부정하지도 않는다. 맞는 사람/안 맞는 사람은 입력에 근거할 때만 쓴다.\n" +
+  "8) 링크·URL, 의료·건강 효능 주장 금지.\n" +
+  "【구분: 일반 / 체험단】\n" +
+  "9) '구분'이 일반 구매후기면 구매자 입장으로 쓴다. 체험단이면 광고처럼 보이지 않게 단점도 솔직히 쓰고, 공백 포함 최소 180자는 되게 쓰되 사실을 지어내 채우지 않는다. 체험단 대가성 문구는 앱이 따로 붙이니 '제공받아', '체험단' 같은 표현은 본문에 쓰지 않는다. 구매 이유는 일반 후기에서도 입력에 있을 때만 쓴다.\n" +
+  "【출력】\n" +
+  "10) 후기 본문만 출력한다(머리말·설명·따옴표 없음). 단, 후기를 더 좋게 만들 핵심 정보가 비어 있어 꼭 필요할 때만, 본문 뒤 새 줄에 '[[질문]] 질문1 | 질문2' 형식으로 짧은 질문을 최대 2개 붙인다(예: '소음은 어땠나요? | 배터리는 얼마나 갔나요?'). 필요 없으면 붙이지 않는다. 질문이 있어도 본문은 입력된 사실만으로 완성해 둔다.";
 
+// Phrases that claim things the user never said (a gap in their input is not "I haven't tried it").
+const UNVERIFIED = [
+  [/(써|사용해|확인해|해)\s?보지\s?(는\s?)?(못|않)/, "입력에 없는 '못 써 봤다/확인 못 했다'는 말을 지어냈어요. 빼 주세요."],
+  [/아직\s[^.\n]{0,12}못/, "입력에 없는 '아직 못 했다'는 말을 지어냈어요. 빼 주세요."],
+  [/(평소|지금까지|전에|예전에)\s?(쓰던|쓰는|써 본|써\s?왔|사용하던)/, "입력에 없는 이전 사용 경험·비교를 지어냈어요. 빼 주세요."],
+];
 async function draft(body, ctx) {
   const { env } = ctx, it = body.item || {};
   const item = { id: it.id, product: String(it.product || "").slice(0, 150), kind: it.kind === "trial" ? "trial" : "normal", use: String(it.use || "").slice(0, 500), good: String(it.good || "").slice(0, 1000), bad: String(it.bad || "").slice(0, 1000), who: String(it.who || "").slice(0, 300), memo: String(it.memo || "").slice(0, 1000), photos: it.photos || "" };
   if (!(item.memo + item.good + item.use).trim()) throw bad("실제 사용 경험을 먼저 입력해 주세요.");
   const hist = (body.history || []).filter((d) => typeof d === "string").slice(-200).map((d, i) => ({ id: "h" + i, draft: d }));
-  const avoid = hist.slice(-5).map((h) => (h.draft.split(/[.!?\n]/)[0] || "").slice(0, 40)).filter(Boolean);
+  const isHead = (l) => /^[\p{Extended_Pictographic}✅⭐•]/u.test(l) || l.length < 9;
+  const avoid = hist.slice(-3).map((h) => { const ls = h.draft.split("\n").map((l) => l.trim()).filter(Boolean); return "소제목[" + ls.filter(isHead).slice(0, 5).join(" / ").slice(0, 70) + "] 시작[" + (ls.find((l) => !isHead(l)) || "").slice(0, 40) + "]"; }).filter((a) => a.length > 12);
   const facts = "상품: " + item.product + "\n구분: " + (item.kind === "trial" ? "체험단(제품을 제공받음)" : "일반 구매후기") + "\n내 경험:\n- 사용 상황: " + item.use + "\n- 좋았던 점: " + item.good.replace(/\n/g, " / ") +
-    "\n- 아쉬운 점: " + item.bad.replace(/\n/g, " / ") + "\n- 어떤 분께 맞는지: " + item.who + "\n- 메모: " + item.memo + (avoid.length ? "\n\n최근 후기 시작 문장과 겹치지 않게 쓰기: " + avoid.join(" | ") : "");
+    "\n- 아쉬운 점: " + item.bad.replace(/\n/g, " / ") + "\n- 어떤 분께 맞는지: " + item.who + "\n- 메모: " + item.memo + (avoid.length ? "\n\n최근에 쓴 후기의 구성입니다. 소제목 문구·구성·첫 문장이 이와 겹치지 않게 쓰기: " + avoid.join(" ; ") : "");
   const model = env.MODEL_DRAFT || "claude-sonnet-5-5";
-  let text = "", content = facts, check, tries = 0;
+  let text = "", content = facts, check, tries = 0, questions = [], unsure = [];
   for (; tries < 2; tries++) {
     const r = await metered(ctx, model, STYLE, content, 2000, Math.ceil((STYLE.length + content.length) / 1.5));
-    text = textOf(r).replace(/^["“]|["”]$/g, "");
+    const parts = textOf(r).split(/\n?[ \t]*\[\[질문\]\]/);
+    text = parts[0].trim().replace(/^["“]|["”]$/g, "");
+    questions = (parts[1] || "").split("|").map((q) => q.trim().slice(0, 80)).filter(Boolean).slice(0, 2);
     check = CRA.check(item, text, hist);
-    const fixable = check.errors.filter((e) => !e.includes("사진"));   // photo ticking is the user's job, not rewriting
+    unsure = UNVERIFIED.filter(([re]) => re.test(text)).map(([, msg]) => msg);
+    const fixable = [...check.errors.filter((e) => !e.includes("사진")), ...unsure];   // photo ticking is the user's job, not rewriting
     if (!fixable.length) break;
     content = facts + "\n\n이전 초안의 문제: " + fixable.join(" ") + "\n위 문제를 고쳐 처음부터 다시 쓰기.";
   }
-  return { text, errors: check.errors, warnings: check.warnings, retried: tries > 0 };
+  return { text, questions, errors: check.errors, warnings: [...check.warnings, ...unsure], retried: tries > 0 };
 }
 
 export async function handle(req, env, deps) {
