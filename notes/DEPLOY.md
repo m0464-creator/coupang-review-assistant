@@ -1,7 +1,7 @@
 # 배포 (아이폰에서 쓰는 방법)
 
 ## 구조
-- `app/` = 서버 없는 정적 웹앱. 데이터는 **아이폰 브라우저 localStorage**에만 저장(서버·PC·블로그 시스템과 접점 0, 비용 0).
+- `docs/` = 서버 없는 정적 웹앱. 데이터는 **아이폰 브라우저 localStorage**에만 저장(서버·PC·블로그 시스템과 접점 0, 비용 0).
 - GitHub Pages(별도 저장소)로 호스팅. 저장소에는 개인 데이터가 없으므로 공개 저장소여도 안전(`data/`는 .gitignore).
 - 후기 초안: 앱 안 템플릿 초안(입력한 문장만 사용) 또는 [Claude 요청 복사] → Claude 채팅 → 결과 붙여넣기. API 키·비용 없음.
 - 품질 검사(링크, 중복 문장, 체험단 200자·사진, 과장 표현, 메모에 없는 숫자)는 복사 전에 자동 실행, 오류가 있으면 복사 버튼 잠김.
@@ -14,7 +14,7 @@
    git remote add origin https://github.com/m0464-creator/coupang-review-assistant.git
    git push -u origin main
    ```
-3. 저장소 Settings → Pages → Source: `Deploy from a branch`, Branch: `main`, Folder: `/app` 선택(/app 폴더가 안 보이면 `/ (root)` + 알려 주세요).
+3. 저장소 Settings → Pages → Source: `Deploy from a branch`, Branch: `main`, Folder: `/docs` 선택.
 4. 아이폰 Safari에서 `https://m0464-creator.github.io/coupang-review-assistant/` 열기 → 공유 → **홈 화면에 추가**.
 (Telegram에서 쓰려면 BotFather 메뉴 버튼 URL에 같은 주소 등록. 선택사항.)
 
