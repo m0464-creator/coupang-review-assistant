@@ -15,7 +15,7 @@
    `python -m unittest discover -s tests` · `node docs/logic.test.js` · `cd worker && npm i && node test.js`
 4. Cloudflare Worker 배포(`worker/`):
    - 계정 로그인(소유자 브라우저 승인 1회 필요): `npx wrangler login`
-   - `npx wrangler kv namespace create STATE` → 출력 id를 `wrangler.toml` 의 `REPLACE_WITH_KV_ID` 에 기입
+   - (KV 불필요: 한도 계산은 Durable Object `BUDGET`, 첫 배포 때 마이그레이션 자동 적용)
    - `wrangler.toml` 의 `ALLOWED_ORIGIN` 이 실제 Pages 출처(스킴+호스트)와 같은지 확인
    - `npx wrangler secret put APP_TOKEN` (무작위 32자 이상, 예: `openssl rand -hex 24`. 값은 소유자에게 한 번만 전달)
    - `npx wrangler secret put ANTHROPIC_API_KEY` (소유자가 만든 별도 워크스페이스 키)
@@ -34,3 +34,10 @@
 - 블로그 저장소·Worker·큐·인증정보·예약 작업·AI 사용 한도에 접근하거나 변경 금지. 같은 Cloudflare/GCP 프로젝트나 같은 Anthropic 워크스페이스를 재사용하지 말 것.
 - 쿠팡 사이트 자동 접속·입력·등록 코드 추가 금지(`notes/POLICY.md`).
 - Worker 오류 로그에 요청 본문(후기·캡처)을 남기지 말 것.
+
+## 검증 기록 (2026-12-16, Claude가 인계 검토 중 수행)
+- 인계 코드 검토에서 결함 2건 발견·수정: ① `APP_TOKEN` 미설정 시 빈 암호 통과 → 16자 미만이면 503으로 거부 ② 한도 확인과 차감이 분리돼 동시 요청이 월 한도 초과 가능 → Durable Object에서 최악 비용 선예약→실비 정산(실패 시 환불), 중복 `requestId` 거부.
+- 단위 테스트(모의 AI): 동시 50요청 한도 초과 없음, 일 호출 한도, 중복·동시 중복(409), 실패 환불, 재시도.
+- 로컬 `wrangler dev`(workerd)는 이 Windows PC에서 access violation으로 재현 가능하게 종료 → 로컬 런타임 검증 불가.
+- 대신 `wrangler deploy --temporary`(로그인 없는 임시 미리보기, 비밀값 없음, 시험용 암호)로 실제 Cloudflare 런타임 검증: 출처 403, 잘못된/빈 암호 401, CORS 204, 20회 실패 후 잠금 429, AI 키 없을 때 502(내부 정보 미노출) + 병렬 30건 후 비용 $0(환불 정상). 임시 주소는 만료되며 운영용이 아님.
+- **아직 미검증**: 실제 Anthropic 호출(모델 ID·`output_config.effort`·가격), 캡처 인식 정확도, 후기 품질, 실제 한도 도달 시 동작, 아이폰 Safari. (소유자의 Anthropic 키가 필요)
