@@ -32,7 +32,7 @@ async function call(path,body){const c=cfg();if(!aiOn())throw new Error("설정�
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.msg||j.error||("오류 "+r.status));return j}
 async function shrink(file){const b=await createImageBitmap(file).catch(()=>{throw new Error("이미지를 읽지 못했어요(형식 문제). PNG/JPEG 캡처로 다시 시도하세요")}),s=Math.min(1,1568/Math.max(b.width,b.height)),c=document.createElement("canvas");
   c.width=Math.round(b.width*s);c.height=Math.round(b.height*s);c.getContext("2d").drawImage(b,0,0,c.width,c.height);return c.toDataURL("image/jpeg",0.85).split(",")[1]}
-async function capture(files){const st=$("#cs");let lines=[],cost=0;
+async function captureFiles(files){const st=$("#cs");let lines=[],cost=0;
   try{for(let i=0;i<files.length;i++){st.textContent=`읽는 중 ${i+1}/${files.length}…`;
     const j=await call("/extract",{mediaType:"image/jpeg",data:await shrink(files[i])});cost+=j.costUSD;lines.push(...j.items.map(x=>x.product+(x.due?" "+x.due:"")))}
     $("#pt").value=($("#pt").value?$("#pt").value+"\n":"")+lines.join("\n");st.textContent=`${lines.length}개 인식. 내용 확인 후 아래 [추가]를 누르세요. (비용 약 $${cost.toFixed(4)})`}
@@ -76,7 +76,7 @@ async function doCopy(){const r=CRA.check(cur,cur.draft,S.items);if(r.errors.len
   if(await copy(CRA.finalText(cur,cur.draft)))alert("복사했어요. 쿠팡 리뷰 화면에 붙여넣고 직접 등록하세요."+(cur.kind=="trial"?"\n(사진도 꼭 올려 주세요)":""));
   else{$("#dr").value=CRA.finalText(cur,cur.draft);$("#dr").focus();$("#dr").select();alert("자동 복사가 안 됐어요. 선택된 글자를 길게 눌러 '복사'를 누르세요.")}}
 function done(){cur.status="done";cur.doneOn=CRA.ymd(new Date());save();const n=CRA.sorted(S.items)[0];cur=n||null;render();scrollTo(0,0)}
-function imp(m){m.innerHTML=(aiOn()?`<div class=card><b>캡처로 가져오기</b><div class=muted>리뷰관리 화면 캡처를 여러 장 골라도 돼요.</div><input type=file accept="image/*" multiple onchange="capture(this.files)"><div class=muted id=cs></div></div>`:"")+`<div class=card><label>리뷰관리 화면의 상품명·마감일을 붙여넣기 (한 줄에 하나)</label><textarea id=pt rows=8 placeholder="무선 청소기 12/20&#10;텀블러 2026.12.18 마감"></textarea>
+function imp(m){m.innerHTML=(aiOn()?`<div class=card><b>캡처로 가져오기</b><div class=muted>리뷰관리 화면 캡처를 여러 장 골라도 돼요.</div><input type=file accept="image/*" multiple onchange="captureFiles(this.files)"><div class=muted id=cs></div></div>`:"")+`<div class=card><label>리뷰관리 화면의 상품명·마감일을 붙여넣기 (한 줄에 하나)</label><textarea id=pt rows=8 placeholder="무선 청소기 12/20&#10;텀블러 2026.12.18 마감"></textarea>
   <button class=b onclick="doImp('normal')">일반 후기로 추가</button><button class="b g" onclick="doImp('trial')">체험단 후기로 추가</button>
   <div class=muted>체험단은 초대일+13일이 기한이에요.</div></div>
   <div class=card><b>체험단 기한 계산</b><input id=iv type=date oninput="$('#iv2').textContent=this.value?'작성 기한: '+CRA.trialDue(this.value):''"><div id=iv2></div></div>`}
